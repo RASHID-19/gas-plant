@@ -215,7 +215,7 @@ function ask(msg, yes, danger){ return new Promise(res => {
 // ---------- state ----------
 const S = {user: null, mems: [], plant: null, role: null, admin: false, app: null, tab: {}, date: todayStr(), c: {}};
 const APPS = {qabban: 'القبّان', acc: 'المحاسب', mgr: 'المدير'};
-const appsFor = r => r === 'manager' ? ['qabban', 'acc', 'mgr'] : r === 'accountant' ? ['acc'] : r === 'qabban' ? ['qabban'] : [];
+const appsFor = r => r === 'manager' ? ['qabban', 'acc', 'mgr'] : r === 'accountant' ? ['qabban', 'acc'] : r === 'qabban' ? ['qabban'] : r === 'ai_agent' ? ['qabban', 'acc'] : [];
 const TABS = {
   qabban: [['loads', 'الحمولات', '⚖️']],
   acc: [['loads', 'الحمولات', '🚚'], ['traders', 'التجار', '👥'], ['money', 'الدفعات', '💵'], ['exp', 'المصاريف', '🧾'], ['rep', 'الجرد', '📊']],

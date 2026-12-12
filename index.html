@@ -7,6 +7,9 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>معمل الغاز</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <style>
 :root{--p:#0f4c6e;--p2:#0a3a55;--a:#f28c28;--g:#17924f;--o:#c96a05;--r:#d23f3f;--b:#1f6fb2;--mut:#647582;--ln:#dfe6eb;--soft:#eef2f5;--t:#13202a;color-scheme:light}
 *{box-sizing:border-box;min-width:0}
@@ -977,6 +980,8 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-a]')
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ov')) closeSheet(); });
 sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT' && S.user) { S.user = null; vLogin(); } });
 boot();
+
+if('serviceWorker' in navigator && location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{});}
 </script>
 </body>
 </html>

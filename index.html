@@ -58,6 +58,7 @@ main{max-width:720px;margin:0 auto;padding:12px 12px 120px}
 .btn.a{background:var(--a);color:#1b1205}.btn.g{background:var(--g)}.btn.r{background:var(--r)}.btn.l{background:#e4eef4;color:var(--p)}.btn.s{min-height:38px;padding:4px 12px;font-size:14px}
 .btn.w{width:100%}.btn:disabled{opacity:.55}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.btns .btn{flex:1}
+[hidden]{display:none!important}
 label.f{display:block;margin-bottom:10px}
 label.f>span{display:block;font-size:13.5px;font-weight:700;color:#3b4b56;margin-bottom:4px}
 input.i,select.i,textarea.i{width:100%;min-height:46px;border:1.5px solid var(--ln);border-radius:12px;padding:8px 12px;background:#fff}
@@ -356,7 +357,7 @@ A.qLoad = (b) => { const l = S.c.ql[b.dataset.id]; if (!l) return;
 function qView(l){
   sheet(head(esc(l.trader_name)) + `<div class="card">
     <div class="kv"><span>الشوفير</span><b>${esc(l.driver_name || '–')}</b></div>
-    <div class="kv"><span>الجرار الفاضية</span><b>${l.empty_count}</b></div><div class="kv"><span>الجرار المليانة</span><b>${l.full_count}</b></div>
+    <div class="kv"><span>الجرات الفاضية</span><b>${l.empty_count}</b></div><div class="kv"><span>الجرات المليانة</span><b>${l.full_count}</b></div>
     <div class="kv"><span>وزن فاضي</span><b>${fmt(l.empty_weight)} كغ · ${hm(l.empty_at)}</b></div>
     <div class="kv"><span>وزن مليان</span><b>${l.full_weight ? fmt(l.full_weight) + ' كغ · ' + hm(l.full_at) : '–'}</b></div>
     ${l.full_weight ? `<div class="kv"><span>الصافي</span><b>${fmt(l.net_kg)} كغ</b></div>` : ''}
@@ -367,9 +368,9 @@ function qView(l){
 }
 function qFull(l){
   sheet(head('الوزن المليان: ' + esc(l.trader_name)) + `<div class="card"><div class="kv"><span>الشوفير</span><b>${esc(l.driver_name || '–')}</b></div>
-    <div class="kv"><span>الوزن الفاضي</span><b>${fmt(l.empty_weight)} كغ</b></div><div class="kv"><span>الجرار الفاضية</span><b>${l.empty_count}</b></div></div>
+    <div class="kv"><span>الوزن الفاضي</span><b>${fmt(l.empty_weight)} كغ</b></div><div class="kv"><span>الجرات الفاضية</span><b>${l.empty_count}</b></div></div>
     <label class="f"><span>الوزن المليان (كغ)</span><input class="i n" id="fw" inputmode="decimal" data-dec="1" autocomplete="off"></label>
-    <label class="f"><span>عدد الجرار المليانة</span><input class="i n" id="fc" inputmode="numeric" value="${l.full_count || ''}" placeholder="0"></label>
+    <label class="f"><span>عدد الجرات المليانة</span><input class="i n" id="fc" inputmode="numeric" value="${l.full_count || ''}" placeholder="0"></label>
     ${photoField('fph', 'صورة القبان (مليان)')}
     <div id="fwHint"></div>
     <button class="btn a w" data-a="qFullSave" data-id="${l.id}">حفظ الوزن المليان</button>`);
@@ -427,8 +428,8 @@ function qNewForm(kind){
       <div class="seg" id="ntk"><button class="on" data-a="segPick" data-v="cash">نقدي</button><button data-a="segPick" data-v="account">حساب مستمر</button></div>
       <small style="color:var(--mut)">المحاسب بيحدد سعره.</small></div>
     <label class="f"><span>تابع لـ / الشوفير (إذا في)</span><input class="i" id="nd" list="ndl" autocomplete="off"><datalist id="ndl"></datalist></label>
-    <div class="kpis" style="margin:0"><label class="f"><span>جرار فاضية</span><input class="i n" id="nec" inputmode="numeric"></label>
-    <label class="f"><span>جرار مليانة</span><input class="i n" id="nfc" inputmode="numeric" placeholder="0"></label></div>
+    <div class="kpis" style="margin:0"><label class="f"><span>جرات فاضية</span><input class="i n" id="nec" inputmode="numeric"></label>
+    <label class="f"><span>جرات مليانة</span><input class="i n" id="nfc" inputmode="numeric" placeholder="0"></label></div>
     <label class="f"><span>الوزن الفاضي (كغ)</span><input class="i n" id="new" inputmode="decimal" data-dec="1"></label>
     ${photoField('nph', 'صورة القبان (فاضي)')}
     <button class="btn a w" data-a="qSaveW">حفظ</button>`);
@@ -439,7 +440,7 @@ function qNewForm(kind){
     setSheet(head('تسجيل جديد') + seg + `
     <label class="f"><span>الشاري</span><select class="i" id="rb"><option value="">اختار…</option>${S.c.rb.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}<option value="new">➕ إضافة شخص آخر</option></select></label>
     <label class="f" id="rbnBox" hidden><span>اسم الشخص</span><input class="i" id="rbn"></label>
-    <label class="f"><span>عدد الجرار</span><input class="i n" id="rc" inputmode="numeric"></label>
+    <label class="f"><span>عدد الجرات</span><input class="i n" id="rc" inputmode="numeric"></label>
     <label class="f"><span>سعر الجرة</span><input class="i n" id="rp" inputmode="decimal" data-dec="1"></label>
     <div class="seg" id="rcur"><button class="on" data-a="segPick" data-v="SYP">ل.س</button><button data-a="segPick" data-v="TRY">ليرة تركية</button><button data-a="segPick" data-v="USD">دولار</button></div>
     <div id="rTot"></div>
@@ -456,7 +457,7 @@ A.qSaveW = async (b) => {
   let tid = val('nt'); const ec = nval('nec'), fc = nval('nfc'), ew = nval('new');
   if (!tid) return toast('اختار التاجر', 1);
   if (tid === 'new' && !val('ntn')) return toast('اكتب اسم التاجر الجديد', 1);
-  if (ec == null || isNaN(ec)) return toast('اكتب عدد الجرار الفاضية', 1);
+  if (ec == null || isNaN(ec)) return toast('اكتب عدد الجرات الفاضية', 1);
   if (!ew || isNaN(ew)) return toast('اكتب الوزن الفاضي', 1);
   if (S.role === 'qabban' && !PICS.nph) return toast('صوّر القبان قبل الحفظ', 1);
   await busy(b, async () => {
@@ -470,7 +471,7 @@ A.qSaveR = async (b) => {
   let bid = val('rb'); const c = nval('rc'), p = nval('rp'), cur = segVal('rcur');
   if (!bid) return toast('اختار الشاري', 1);
   if (bid === 'new' && !val('rbn')) return toast('اكتب اسم الشخص', 1);
-  if (!c || isNaN(c) || c <= 0 || !Number.isInteger(c)) return toast('اكتب عدد الجرار', 1);
+  if (!c || isNaN(c) || c <= 0 || !Number.isInteger(c)) return toast('اكتب عدد الجرات', 1);
   if (p == null || isNaN(p)) return toast('اكتب سعر الجرة', 1);
   await busy(b, async () => {
     let name;
@@ -534,7 +535,7 @@ function billText(l, disc){
   const price = l.price_per_cylinder || l.trader_price; const bill = l.bill != null ? l.bill : Math.max(0, roundBill(cyl * price) - (disc || 0));
   const lines = [`فاتورة ${l.trader_name}`, `التاريخ: ${l.load_date}`];
   if (l.driver_name) lines.push(`الشوفير: ${l.driver_name}`);
-  lines.push(`القائم: ${fmt(l.full_weight)}`, `الفارغ: ${fmt(l.empty_weight)}`, `الصافي: ${fmt(net)} كيلو`, `الجرار: ${fmt(cyl, 1)} × ${fmt(price)}`);
+  lines.push(`القائم: ${fmt(l.full_weight)}`, `الفارغ: ${fmt(l.empty_weight)}`, `الصافي: ${fmt(net)} كيلو`, `الجرات: ${fmt(cyl, 1)} × ${fmt(price)}`);
   const d = l.bill != null ? Number(l.discount || 0) : (disc || 0);
   if (d > 0) lines.push(`حسم: ${fmt(d)}`);
   lines.push(`المبلغ: ${fmt(bill)} سوري`);
@@ -551,8 +552,8 @@ function aLoadSheet(l){
     <div class="kv"><span>وزن فاضي</span><b>${fmt(l.empty_weight)} كغ · ${hm(l.empty_at)}</b></div>
     <div class="kv"><span>وزن مليان</span><b>${l.full_weight ? fmt(l.full_weight) + ' كغ · ' + hm(l.full_at) : '–'}</b></div>
     <div class="kv"><span>الصافي</span><b>${net ? fmt(net) + ' كغ' : '–'}</b></div>
-    <div class="kv"><span>الجرار (الصافي ÷ ${fmt(l.kg_per_cylinder)})</span><b>${net ? fmt(net / l.kg_per_cylinder, 1) : '–'}</b></div>
-    <div class="kv"><span>جرار فاضية / مليانة</span><b>${l.empty_count} / ${l.full_count}</b></div>
+    <div class="kv"><span>الجرات (الصافي ÷ ${fmt(l.kg_per_cylinder)})</span><b>${net ? fmt(net / l.kg_per_cylinder, 1) : '–'}</b></div>
+    <div class="kv"><span>جرات فاضية / مليانة</span><b>${l.empty_count} / ${l.full_count}</b></div>
     <div class="kv"><span>السعر</span><b>${l.price_per_cylinder || l.trader_price ? fmt(l.price_per_cylinder || l.trader_price) : 'بانتظار السعر'}</b></div>
     ${l.bill != null ? `<div class="kv"><span>الفاتورة</span><b class="big">${fmt(l.bill)}</b></div>${Number(l.discount) ? `<div class="kv"><span>حسم</span><b>${fmt(l.discount)}</b></div>` : ''}
       <div class="kv"><span>مدفوع منها</span><b>${fmt(l.paid)}</b></div><div class="kv"><span>باقي</span><b>${fmt(l.remaining)}</b></div>` : ''}</div>`;
@@ -595,8 +596,8 @@ A.share = async b => { const t = document.getElementById(b.dataset.t).textConten
 A.fixLoad = b => { const l = S.c.al[b.dataset.id];
   sheet(head('تصحيح الحمولة') + `<p style="color:var(--mut);font-size:14px">التصحيح بينسجل بسجل التعديلات. إذا الفاتورة انبعتت لازم تبعت التصحيح للتاجر.</p>
     <label class="f"><span>الشوفير</span><input class="i" id="xd" value="${esc(l.driver_name || '')}"></label>
-    <div class="kpis" style="margin:0"><label class="f"><span>جرار فاضية</span><input class="i n" id="xec" inputmode="numeric" value="${l.empty_count}"></label>
-    <label class="f"><span>جرار مليانة</span><input class="i n" id="xfc" inputmode="numeric" value="${l.full_count}"></label></div>
+    <div class="kpis" style="margin:0"><label class="f"><span>جرات فاضية</span><input class="i n" id="xec" inputmode="numeric" value="${l.empty_count}"></label>
+    <label class="f"><span>جرات مليانة</span><input class="i n" id="xfc" inputmode="numeric" value="${l.full_count}"></label></div>
     <label class="f"><span>الوزن الفاضي</span><input class="i n" id="xew" data-dec="1" inputmode="decimal" value="${fmt(l.empty_weight)}"></label>
     <label class="f"><span>الوزن المليان</span><input class="i n" id="xfw" data-dec="1" inputmode="decimal" value="${l.full_weight ? fmt(l.full_weight) : ''}"></label>
     ${l.approved_at ? `<label class="f"><span>حسم</span><input class="i n" id="xdi" inputmode="numeric" value="${fmt(l.discount)}"></label>` : ''}
@@ -773,9 +774,9 @@ VIEW.acc.rep = async () => {
     const r = await rpc('day_close', {p_plant: S.plant, p_date: S.date}); await traders();
     const cyl = Math.round(Number(r.kg) / 9.5);
     const pbm = r.payments_by_method || {}, rbc = r.retail_by_currency || {};
-    const dayTxt = `مجموع اليوم ${r.date}\nعدد الحمولات: ${r.loads}\nالكيلو: ${fmt(r.kg)}\nالجرار: ${fmt(cyl)}`;
+    const dayTxt = `مجموع اليوم ${r.date}\nعدد الحمولات: ${r.loads}\nالكيلو: ${fmt(r.kg)}\nالجرات: ${fmt(cyl)}`;
     h += dateNav() + `<div class="kpis"><div class="kpi"><span>حمولات</span><b>${r.loads}</b></div><div class="kpi"><span>كيلو</span><b>${fmt(r.kg)}</b></div>
-      <div class="kpi"><span>جرار</span><b>${fmt(cyl)}</b></div><div class="kpi"><span>فواتير</span><b>${fmt(r.bills)}</b></div>
+      <div class="kpi"><span>جرات</span><b>${fmt(cyl)}</b></div><div class="kpi"><span>فواتير</span><b>${fmt(r.bills)}</b></div>
       <div class="kpi"><span>شام كاش</span><b>${fmt(pbm.sham_cash || 0)}</b></div><div class="kpi"><span>نقدي</span><b>${fmt(pbm.cash || 0)}</b></div>
       ${Object.keys(rbc).length ? `<div class="kpi"><span>مفرق</span><b style="font-size:16px">${Object.entries(rbc).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join('<br>')}</b></div>` : ''}
       <div class="kpi"><span>مصاريف</span><b>${fmt(r.expenses)}</b></div></div>`;
@@ -793,9 +794,14 @@ VIEW.acc.rep = async () => {
   }
   const to = S.c.rTo || todayStr(), from = S.c.rFrom || monthStart(to);
   h += rangePick(from, to);
-  const r = await rpc('report_sales', {p_plant: S.plant, p_from: from, p_to: to});
+  const [r, types, ex] = await Promise.all([rpc('report_sales', {p_plant: S.plant, p_from: from, p_to: to}),
+    q(sb.from('expense_types').select('id,name').eq('plant_id', S.plant)),
+    q(sb.from('expenses').select('type_id,amount').eq('plant_id', S.plant).gte('expense_date', from).lte('expense_date', to))]);
+  const byType = {}; let etot = 0;
+  ex.forEach(e => { const n = (types.find(t => t.id === e.type_id) || {}).name || 'غير'; byType[n] = (byType[n] || 0) + Number(e.amount); etot += Number(e.amount); });
+  r.expenses = {by_type: byType, total: etot};
   S.c.lastRep = {r, from, to, full: false};
-  h += salesBlock(r);
+  h += salesBlock(r) + expBlock(r);
   if (await rpc('can_export_pdf', {p_plant: S.plant})) h += `<button class="btn l w" data-a="pdf">🖨️ تصدير كـ PDF</button>`;
   return h;
 };
@@ -810,30 +816,36 @@ A.rng = b => { const t = todayStr(); let f = monthStart(t), e = t;
   if (b.dataset.v === 'year') f = t.slice(0, 4) + '-01-01';
   S.c.rFrom = f; S.c.rTo = e; refreshBody(); };
 A.rngGo = () => { if (val('rf') > val('rt')) return toast('التاريخ الأول لازم يكون قبل التاني', 1); S.c.rFrom = val('rf'); S.c.rTo = val('rt'); refreshBody(); };
-function salesBlock(r){
-  const w = r.wholesale, rt = r.retail, m = r.money_received; const cm = m.current_syp_by_method || {};
+function salesBlock(r){ return whBlock(r) + rtBlock(r) + moneyBlock(r); }
+function whBlock(r){ const w = r.wholesale;
   return `<div class="sec"><span>المبيع جملة</span></div><div class="kpis"><div class="kpi"><span>حمولات</span><b>${fmt(w.loads)}</b></div><div class="kpi"><span>كيلو</span><b>${fmt(w.kg)}</b></div>
-    <div class="kpi"><span>جرار</span><b>${fmt(Math.round(w.kg / 9.5))}</b></div><div class="kpi"><span>فواتير (ل.س)</span><b>${fmt(w.bills)}</b></div>
-    <div class="kpi g"><span>اندفع منها</span><b>${fmt(w.paid)}</b></div><div class="kpi r"><span>باقي</span><b>${fmt(w.remaining)}</b></div></div>
-    <div class="sec"><span>المفرق</span></div><div class="card"><div class="kv"><span>عدد البيعات / الجرار</span><b>${rt.sales} / ${rt.cylinders}</b></div>
+    <div class="kpi"><span>جرات</span><b>${fmt(Math.round(w.kg / 9.5))}</b></div><div class="kpi"><span>فواتير (ل.س)</span><b>${fmt(w.bills)}</b></div>
+    <div class="kpi g"><span>اندفع منها</span><b>${fmt(w.paid)}</b></div><div class="kpi r"><span>باقي</span><b>${fmt(w.remaining)}</b></div></div>`; }
+function rtBlock(r){ const rt = r.retail;
+  return `<div class="sec"><span>المفرق</span></div><div class="card"><div class="kv"><span>عدد البيعات / الجرات</span><b>${rt.sales} / ${rt.cylinders}</b></div>
     ${Object.entries(rt.by_currency || {}).map(([c, v]) => `<div class="kv"><span>${CUR[c]}</span><b>${fmt(v)}</b></div>`).join('')}
-    <div class="kv"><span>يعادل بالسوري</span><b>${fmt(rt.syp_equivalent)}${rt.uses_temp_rate ? ' (سعر صرف مؤقت)' : ''}</b></div></div>
-    <div class="sec"><span>المصاري اللي وصلت</span></div><div class="card"><div class="kv"><span>شام كاش</span><b>${fmt(cm.sham_cash || 0)}</b></div><div class="kv"><span>نقدي</span><b>${fmt(cm.cash || 0)}</b></div>
+    <div class="kv"><span>يعادل بالسوري</span><b>${fmt(rt.syp_equivalent)}${rt.uses_temp_rate ? ' (سعر صرف مؤقت)' : ''}</b></div></div>`; }
+function moneyBlock(r){ const m = r.money_received; const cm = m.current_syp_by_method || {};
+  return `<div class="sec"><span>المصاري اللي وصلت</span></div><div class="card"><div class="kv"><span>شام كاش</span><b>${fmt(cm.sham_cash || 0)}</b></div><div class="kv"><span>نقدي</span><b>${fmt(cm.cash || 0)}</b></div>
     ${cm.other ? `<div class="kv"><span>غير</span><b>${fmt(cm.other)}</b></div>` : ''}<div class="kv"><span>من الدولار القديم</span><b>${fmt(m.old_usd_cleared)} $</b></div></div>`;
 }
 
 // ---------- PDF (print) ----------
+function pdfParts(full){
+  const p = [['profit', 'الربح وفرق الغاز', profitBlock], ['wh', 'المبيع جملة', whBlock], ['rt', 'المفرق', rtBlock], ['money', 'المصاري اللي وصلت', moneyBlock],
+    ['purch', 'شراء الغاز', purchBlock], ['exp', 'المصاريف', expBlock], ['sal', 'الرواتب', salBlock]];
+  return full ? p : p.filter(x => ['wh', 'rt', 'money', 'exp'].includes(x[0]));
+}
 A.pdf = () => {
   const R = S.c.lastRep; if (!R) return;
-  const parts = R.full ? [['sales', 'المبيع'], ['purch', 'شراء الغاز'], ['exp', 'المصاريف والرواتب'], ['profit', 'الربح وفرق الغاز']] : [['sales', 'المبيع']];
+  const parts = pdfParts(R.full);
   sheet(head('تصدير كـ PDF') + `<p>شو بدك يطلع بالملف؟</p>${parts.map(([k, t]) => `<div class="sw"><span>${t}</span><input type="checkbox" id="pdf_${k}" checked></div>`).join('')}
     <button class="btn a w" style="margin-top:12px" data-a="pdfGo">طلّع الملف</button><p style="color:var(--mut);font-size:13px">بيفتح شاشة الطباعة، اختار «حفظ كـ PDF».</p>`);
 };
 A.pdfGo = () => {
   const R = S.c.lastRep; const on = k => { const c = $('#pdf_' + k); return c && c.checked; };
   let h = `<h2 style="margin:0">${esc(mem().plant_name || '')}: جرد من ${R.from} لـ ${R.to}</h2><p>طلع بتاريخ ${todayStr()}</p>`;
-  if (on('sales')) h += salesBlock(R.r);
-  if (R.full) { if (on('purch')) h += purchBlock(R.r); if (on('exp')) h += expBlock(R.r); if (on('profit')) h += profitBlock(R.r); }
+  pdfParts(R.full).forEach(([k, , fn]) => { if (on(k)) h += fn(R.r); });
   $('#print').innerHTML = h; closeSheet(true); setTimeout(() => window.print(), 150);
 };
 
@@ -848,7 +860,7 @@ VIEW.mgr.rep = async () => {
   const to = S.c.mTo || todayStr(), from = S.c.mFrom || monthStart(to);
   const [ban, r] = await Promise.all([rateBanner(), rpc('report_full', {p_plant: S.plant, p_from: from, p_to: to})]);
   S.c.lastRep = {r, from, to, full: true};
-  return ban + rangePick(from, to).replace(/data-a="rng"/g, 'data-a="mrng"').replace('data-a="rngGo"', 'data-a="mrngGo"') + profitBlock(r) + salesBlock(r) + purchBlock(r) + expBlock(r) + `<button class="btn l w" data-a="pdf">🖨️ تصدير كـ PDF</button>`;
+  return ban + rangePick(from, to).replace(/data-a="rng"/g, 'data-a="mrng"').replace('data-a="rngGo"', 'data-a="mrngGo"') + profitBlock(r) + salesBlock(r) + purchBlock(r) + expBlock(r) + salBlock(r) + `<button class="btn l w" data-a="pdf">🖨️ تصدير كـ PDF</button>`;
 };
 A.mrng = b => { A.rng(b); S.c.mFrom = S.c.rFrom; S.c.mTo = S.c.rTo; refreshBody(); };
 A.mrngGo = () => { if (val('rf') > val('rt')) return toast('التاريخ الأول لازم يكون قبل التاني', 1); S.c.mFrom = val('rf'); S.c.mTo = val('rt'); refreshBody(); };
@@ -862,9 +874,10 @@ function profitBlock(r){
 function purchBlock(r){ const p = r.purchases;
   return `<div class="sec"><span>شراء الغاز</span></div><div class="card"><div class="kv"><span>صهاريج / مرات</span><b>${fmt(p.tankers)} / ${fmt(p.count)}</b></div><div class="kv"><span>كيلو</span><b>${fmt(p.kg)}</b></div>
     <div class="kv"><span>المبلغ</span><b>${fmt(p.due)}</b></div><div class="kv"><span>اندفع</span><b>${fmt(p.paid)}</b></div><div class="kv"><span>باقي علينا</span><b style="color:var(--r)">${fmt(p.owed)}</b></div></div>`; }
-function expBlock(r){ const e = r.expenses;
-  return `<div class="sec"><span>المصاريف والرواتب</span></div><div class="card">${Object.entries(e.by_type || {}).map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><b>${fmt(v)}</b></div>`).join('')}
-    <div class="kv"><span><b>مجموع المصاريف</b></span><b>${fmt(e.total)}</b></div><div class="kv"><span><b>الرواتب للفترة</b></span><b>${fmt(r.salaries)}</b></div></div>`; }
+function expBlock(r){ const e = r.expenses || {};
+  return `<div class="sec"><span>المصاريف</span></div><div class="card">${Object.entries(e.by_type || {}).map(([k, v]) => `<div class="kv"><span>${esc(k)}</span><b>${fmt(v)}</b></div>`).join('') || '<div class="kv"><span>ما في مصاريف</span><b>0</b></div>'}
+    <div class="kv"><span><b>مجموع المصاريف</b></span><b>${fmt(e.total || 0)}</b></div></div>`; }
+function salBlock(r){ return `<div class="sec"><span>الرواتب</span></div><div class="card"><div class="kv"><span><b>الرواتب للفترة</b></span><b>${fmt(r.salaries)}</b></div></div>`; }
 
 // ---------- شراء الغاز ----------
 VIEW.mgr.gas = async () => {
@@ -970,15 +983,18 @@ A.rateSave = async b => { const u = nval('ru'), t = nval('rtr'); if (!u || isNaN
 // ---------- الإعدادات ----------
 const SETS = [['accountant_can_export_pdf', 'المحاسب بيقدر يطلّع PDF'], ['accountant_sets_new_trader_price', 'المحاسب بيحدد سعر التاجر الجديد'], ['accountant_can_change_prices', 'المحاسب بيقدر يغيّر سعر تاجر قديم'], ['qabban_can_record_cash', 'القبّان بيقدر يستلم دفعات نقدي من التجار']];
 VIEW.mgr.set = async () => {
-  const [st, mems, log] = await Promise.all([q(sb.from('plant_settings').select('*').eq('plant_id', S.plant)), q(sb.from('plant_members').select('*').eq('plant_id', S.plant)),
-    q(sb.from('edit_log').select('*').eq('plant_id', S.plant).order('at', {ascending: false}).limit(30))]);
+  const [st, mems, log, devIds] = await Promise.all([q(sb.from('plant_settings').select('*').eq('plant_id', S.plant)), q(sb.from('plant_members').select('*').eq('plant_id', S.plant)),
+    q(sb.from('edit_log').select('*').eq('plant_id', S.plant).order('at', {ascending: false}).limit(30)),
+    sb.rpc('plant_developer_ids', {p_plant: S.plant}).then(r => (r.data || []).map(x => typeof x === 'string' ? x : Object.values(x)[0]), () => [])]);
+  const devs = new Set(devIds);
   const s = st[0] || {}; const RN = {qabban: 'القبّان', accountant: 'المحاسب', manager: 'المدير', ai_agent: 'الذكاء الصناعي'};
   const TN = {loads: 'حمولة', payments: 'دفعة', traders: 'تاجر', expenses: 'مصروف', retail_sales: 'مفرق', employees: 'موظف', gas_purchases: 'شحنة غاز', exchange_rates: 'سعر صرف', plant_settings: 'إعدادات'};
   let h = `<div class="sec"><span>صلاحيات الموظفين</span></div><div class="card">${SETS.map(([k, t]) => `<div class="sw"><span>${t}</span><input type="checkbox" data-set="${k}" ${s[k] ? 'checked' : ''}></div>`).join('')}
     <div class="sw"><span>كيلو الجرة</span><input class="i n" style="width:90px" id="kgc" data-dec="1" value="${fmt(s.kg_per_cylinder)}"></div>
-    <div class="sw"><span>فرق الجرار المسموح قبل التنبيه</span><input class="i n" style="width:90px" id="mtol" data-dec="1" value="${fmt(s.mismatch_tolerance_cylinders)}"></div>
+    <div class="sw"><span>كم جرة فرق مسموح قبل التنبيه ⚠️</span><input class="i n" style="width:90px" id="mtol" data-dec="1" value="${fmt(s.mismatch_tolerance_cylinders)}"></div>
+    <p style="color:var(--mut);font-size:13px;margin:2px 4px 10px">البرنامج بيقسم الصافي على كيلو الجرة وبيقارنه مع عدد الجرات المليانة اللي انكتب. إذا الفرق أكتر من هالرقم بيطلع ⚠️ على الحمل.</p>
     <button class="btn a w" style="margin-top:10px" data-a="setSave">حفظ</button></div>
-    <div class="sec"><span>الحسابات</span></div><div class="card">${mems.map(m => `<div class="kv"><span>${esc(m.display_name || '')}</span><b>${RN[m.role] || m.role}${m.active ? '' : ' (موقوف)'}</b></div>`).join('')}
+    <div class="sec"><span>الحسابات</span></div><div class="card">${mems.map(m => `<div class="kv"><span>${esc(m.display_name || '')}</span><b>${devs.has(m.user_id) ? 'مطوّر السيستم' : (RN[m.role] || m.role)}${m.active ? '' : ' (موقوف)'}</b></div>`).join('')}
     <small style="color:var(--mut)">لإضافة حساب أو تغيير كلمة سر، احكي مع رشيد.</small></div>
     <div class="sec"><span>سجل التعديلات (آخر 30)</span></div>` +
     (log.map(l => `<div class="row"><div class="rb"><b>${l.action === 'DELETE' ? 'حذف' : 'تعديل'} ${TN[l.table_name] || l.table_name} #${esc(l.row_id)}</b><small>${new Date(l.at).toLocaleString('en-GB', {timeZone: 'Asia/Damascus'})} · ${RN[l.actor_role] || l.actor_role || ''}${l.source === 'ai_whatsapp_command' ? ' · الذكاء الصناعي بأمر محمد' : ''}</small>

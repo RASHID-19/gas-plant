@@ -218,14 +218,14 @@ function ask(msg, yes, danger){ return new Promise(res => {
 // ---------- state ----------
 const S = {user: null, mems: [], plant: null, role: null, admin: false, app: null, tab: {}, date: todayStr(), c: {}};
 const APPS = {qabban: 'القبّان', acc: 'المحاسب', mgr: 'المدير'};
-const appsFor = r => r === 'manager' ? ['qabban', 'acc', 'mgr'] : r === 'accountant' ? ['qabban', 'acc'] : r === 'qabban' ? ['qabban'] : r === 'ai_agent' ? ['qabban', 'acc'] : [];
+const appsFor = r => r === 'manager' ? ['qabban', 'acc', 'mgr'] : r === 'accountant' ? ['qabban', 'acc'] : r === 'qabban' ? ['qabban'] : r === 'ai_agent' ? ['qabban', 'acc', 'mgr'] : [];
 const TABS = {
   qabban: [['loads', 'الحمولات', '⚖️']],
   acc: [['loads', 'الحمولات', '🚚'], ['traders', 'التجار', '👥'], ['money', 'الدفعات', '💵'], ['exp', 'المصاريف', '🧾'], ['rep', 'الجرد', '📊']],
   mgr: [['rep', 'الجرد', '📊'], ['gas', 'شراء الغاز', '🛢️'], ['emp', 'الموظفين', '👷'], ['rate', 'سعر الصرف', '💱'], ['set', 'الإعدادات', '⚙️']]
 };
 const mem = () => S.mems.find(m => m.plant_id === S.plant) || {};
-const isMgr = () => S.role === 'manager';
+const isMgr = () => S.role === 'manager' || S.role === 'ai_agent';
 
 // ---------- login ----------
 function toEmail(u){ u = normDigits(u).trim().toLowerCase().replace(/\s+/g, '');

@@ -308,7 +308,7 @@ VIEW.qabban.loads = async () => {
   const [loads, old, retail] = await Promise.all([
     q(sb.from('qabban_loads').select('*').eq('plant_id', S.plant).eq('load_date', d).order('empty_at', {ascending: false})),
     q(sb.from('qabban_loads').select('*').eq('plant_id', S.plant).eq('status', 'waiting_fill').lt('load_date', d).order('empty_at')),
-    q(sb.from('retail_sales').select('*').eq('plant_id', S.plant).eq('sale_date', d).order('sold_at', {ascending: false})),
+    q(sb.from('retail_sales').select('*').eq('plant_id', S.plant).eq('sale_date', d).eq('on_account', false).order('sold_at', {ascending: false})),
     q(sb.from('plant_settings').select('qabban_can_record_cash').eq('plant_id', S.plant))]).then(r => { S.c.qcash = !!(r[3][0] || {}).qabban_can_record_cash; return r; });
   S.c.ql = {}; [...loads, ...old].forEach(l => S.c.ql[l.id] = l);
   const wait = [...old, ...loads.filter(l => l.status === 'waiting_fill')];
@@ -397,7 +397,7 @@ function qCash(l){
     <div class="kv"><span>حق هالحمولة</span><b>${fmt(l.cash_this_remaining)} ل.س</b></div>
     ${prior > 0 ? `<div class="kv"><span>عليه من قبل</span><b style="color:var(--r)">${fmt(prior)} ل.س</b></div>` : ''}
     <div class="kv"><span>المجموع المطلوب</span><b class="big">${fmt(l.cash_total_due)}</b></div></div>
-    <div class="btns"><button class="btn g" data-a="qCollect" data-id="${l.id}" data-all="1">قبضت الكل</button><button class="btn l" data-a="qPart">قبضت جزء</button></div>
+    <div class="btns"><button class="btn g" data-a="qCollect" data-id="${l.id}" data-all="1">قبضت الكل</button><button class="btn l" data-a="qPart">قبضت مبلغ</button></div>
     <div id="partBox" hidden><label class="f" style="margin-top:12px"><span>شقد قبضت؟ (ل.س)</span><input class="i n" id="cp" inputmode="numeric"></label>
     <button class="btn a w" data-a="qCollect" data-id="${l.id}">سجّل المبلغ</button><p style="color:var(--mut);font-size:13px">الباقي بينكتب دين عليه وبيطلعلك بالحمولة الجاية.</p></div>`);
 }
@@ -509,13 +509,19 @@ VIEW.acc.loads = async () => {
     <div class="kpi"><span>فواتير (ل.س)</span><b>${fmt(bills)}</b></div><div class="kpi ${rem > 0 ? 'r' : 'g'}"><span>باقي ما اندفع</span><b>${fmt(rem)}</b></div></div>`;
   if (toApprove) h += `<div class="banner">${toApprove} حمولة بانتظار موافقتك</div>`;
   h += loads.length ? loads.map(aRow).join('') : '<div class="empty">ما في حمولات بهاليوم</div>';
-  if (retail.length) {
-    const rt = {}; retail.forEach(r => rt[r.currency] = (rt[r.currency] || 0) + Number(r.total));
+  const rCash = retail.filter(r => !r.on_account), rAcc = retail.filter(r => r.on_account);
+  if (rCash.length) {
+    const rt = {}; rCash.forEach(r => rt[r.currency] = (rt[r.currency] || 0) + Number(r.total));
     h += `<div class="sec"><span>مفرق (مقبوض نقدي)</span><small>${Object.entries(rt).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join(' · ')}</small></div>`;
-    h += retail.map(r => `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>${r.cylinders} جرة × ${fmt(r.unit_price)} · ${hm(r.sold_at)}</small></div><div class="amt">${fmt(r.total)}<small>${CUR[r.currency]}</small></div></div>`).join('');
+    h += rCash.map(retRow).join('');
   }
+  if (rAcc.length) h += `<div class="sec"><span>مفرق على حساب تجار</span><small>${fmt(rAcc.reduce((s, r) => s + Number(r.total), 0))} ل.س</small></div>` + rAcc.map(retRow).join('');
   return h;
 };
+function retRow(r){
+  const q = r.kg ? `${fmt(r.kg)} كغ (${fmt(r.cylinders, 2)} جرة)` : `${fmt(r.cylinders, 2)} جرة`;
+  return `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>${r.on_account ? 'على الحساب · ' : ''}${q} × ${fmt(r.unit_price)} · ${r.sale_date}${r.note ? ' · ' + esc(r.note) : ''}</small></div><div class="amt">${fmt(r.total)}<small>${CUR[r.currency]}</small></div></div>`;
+}
 function aRow(l){
   const st = AST[l.status] || ['', 'n'];
   const sent = l.bill_sent_at ? ` · انبعتت ✓ ${hm(l.bill_sent_at)}` : '';
@@ -649,13 +655,14 @@ A.trOpen = async b => {
 async function trSheet(){
   const t = S.c.trCur; const from = S.c.trFrom, to = S.c.trTo;
   try {
-    const [loads, pays] = await Promise.all([
+    const [loads, pays, rets] = await Promise.all([
       q(sb.from('v_loads').select('*').eq('trader_id', t.id).gte('load_date', from).lte('load_date', to).order('load_date', {ascending: false}).order('empty_at', {ascending: false})),
-      q(sb.from('payments').select('*').eq('trader_id', t.id).gte('pay_date', from).lte('pay_date', to).order('paid_at', {ascending: false}))]);
+      q(sb.from('payments').select('*').eq('trader_id', t.id).gte('pay_date', from).lte('pay_date', to).order('paid_at', {ascending: false})),
+      q(sb.from('retail_sales').select('*').eq('trader_id', t.id).eq('on_account', true).gte('sale_date', from).lte('sale_date', to).order('sold_at', {ascending: false}))]);
     loads.forEach(l => { S.c.al = S.c.al || {}; S.c.al[l.id] = l; });
     const bt = balTxt(t.balance);
     const byDrv = {}; loads.forEach(l => { const k = l.driver_name || 'بدون تابع'; byDrv[k] = byDrv[k] || {n: 0, kg: 0, bill: 0}; byDrv[k].n++; byDrv[k].kg += Number(l.net_kg || 0); byDrv[k].bill += Number(l.bill || 0); });
-    const kg = loads.reduce((s, l) => s + Number(l.net_kg || 0), 0), bills = loads.reduce((s, l) => s + Number(l.bill || 0), 0);
+    const kg = loads.reduce((s, l) => s + Number(l.net_kg || 0), 0), bills = loads.reduce((s, l) => s + Number(l.bill || 0), 0) + rets.reduce((s, r) => s + Number(r.total), 0);
     const paid = pays.filter(p => p.account === 'current').reduce((s, p) => s + Number(p.amount), 0);
     let h = head(esc(t.name)) + `<div class="card"><div class="kv"><span>الرصيد</span><b><span class="pill ${bt.c}" style="font-size:16px">${bt.t} ل.س</span></b></div>
       ${t.old_usd_remaining != null ? `<div class="kv"><span>دولار قديم</span><b>لنا ${fmt(t.old_usd_remaining)} $ (من ${fmt(t.old_usd_debt)})</b></div>` : ''}
@@ -663,15 +670,37 @@ async function trSheet(){
       <div class="kv"><span>السعر</span><b>${t.price ? fmt(t.price) : 'بانتظار السعر'}</b></div>
       ${t.whatsapp_group ? `<div class="kv"><span>الغروب</span><b>${esc(t.whatsapp_group)}</b></div>` : ''}
       ${t.drivers && t.drivers.length ? `<div class="kv"><span>التوابع</span><b>${t.drivers.map(esc).join('، ')}</b></div>` : ''}</div>
-      <div class="btns"><button class="btn" data-a="payNew" data-id="${t.id}">💵 سجّل دفعة</button><button class="btn l" data-a="trEdit">✏️ تعديل</button></div>
+      <div class="btns"><button class="btn" data-a="payNew" data-id="${t.id}">💵 سجّل دفعة</button><button class="btn l" data-a="retAcc">🧾 مفرق على الحساب</button><button class="btn l" data-a="trEdit">✏️ تعديل</button></div>
       <div class="sec"><span>الفترة</span></div><div class="dnav"><input type="date" class="i" id="trFrom" value="${from}"><span>لـ</span><input type="date" class="i" id="trTo" value="${to}"><button class="btn l s" data-a="trRange">عرض</button></div>
       <div class="kpis"><div class="kpi"><span>حمولات</span><b>${loads.length}</b></div><div class="kpi"><span>كيلو</span><b>${fmt(kg)}</b></div><div class="kpi"><span>فواتير</span><b>${fmt(bills)}</b></div><div class="kpi g"><span>دفع</span><b>${fmt(paid)}</b></div></div>`;
     if (Object.keys(byDrv).length > 1) h += `<table class="t"><tr><th>التابع</th><th>حمولات</th><th>كيلو</th><th>فواتير</th></tr>${Object.entries(byDrv).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.n}</td><td>${fmt(v.kg)}</td><td>${fmt(v.bill)}</td></tr>`).join('')}</table>`;
     h += `<div class="sec"><span>الحمولات</span></div>` + (loads.map(l => aRow(l).replace('<button class="row', `<button data-d="${l.load_date}" class="row`)).join('') || '<div class="empty">ما في</div>');
+    if (rets.length) h += `<div class="sec"><span>مفرق على الحساب</span></div>` + rets.map(retRow).join('');
     h += `<div class="sec"><span>الدفعات</span></div>` + (pays.map(payRow).join('') || '<div class="empty">ما في</div>');
     setSheet(h);
   } catch (e) { setSheet(head(esc(t.name)) + `<div class="card alert">${esc(errMsg(e))}</div>`); }
 }
+A.retAcc = async () => { const t = S.c.trCur;
+  const kgc = Number(((await q(sb.from('plant_settings').select('kg_per_cylinder').eq('plant_id', S.plant)))[0] || {}).kg_per_cylinder || 9.5);
+  setSheet(head('مفرق على حساب ' + esc(t.name)) + `<p style="color:var(--mut);font-size:13px">بينحسب على رصيد التاجر متل الحمولة.</p>
+    <div class="seg" id="rau"><button class="on" data-a="retUnit" data-v="kg">بالكيلو</button><button data-a="retUnit" data-v="cyl">بالجرات</button></div>
+    <label class="f"><span id="raql">كم كيلو؟</span><input class="i n" id="raq" inputmode="decimal" data-dec="1"></label>
+    <label class="f"><span>سعر الجرة</span><input class="i n" id="rap" inputmode="numeric" value="${t.price ? fmt(t.price) : ''}"></label>
+    <label class="f"><span>التاريخ</span><input type="date" class="i" id="rad" value="${todayStr()}" max="${todayStr()}"></label>
+    <label class="f"><span>ملاحظة</span><input class="i" id="ran"></label>
+    <div class="card" id="raTot"></div>
+    <button class="btn a w" data-a="retAccSave">حفظ</button>`);
+  const upd = () => { const qv = nval('raq'), p = nval('rap');     const tot = qv && p ? Math.round((segVal('rau') === 'kg' ? qv / kgc : qv) * p) : 0;
+    $('#raTot').innerHTML = `<div class="kv"><span>المبلغ</span><b>${fmt(tot)} ل.س</b></div>`; };
+  ['raq', 'rap'].forEach(id => $('#' + id).addEventListener('input', upd)); upd(); };
+A.retUnit = b => { A.segPick(b); $('#raql').textContent = b.dataset.v === 'kg' ? 'كم كيلو؟' : 'كم جرة؟ (بيقبل كسور، مثلاً 6.4)'; $('#raq').dispatchEvent(new Event('input')); };
+A.retAccSave = async b => { const t = S.c.trCur; const qv = nval('raq'), p = nval('rap');
+  if (!qv || isNaN(qv) || qv <= 0) return toast('اكتب الكمية', 1); if (!p || isNaN(p) || p <= 0) return toast('اكتب السعر', 1);
+  const kg = segVal('rau') === 'kg';
+  if (!await ask(`مفرق ${fmt(qv)} ${kg ? 'كغ' : 'جرة'} على حساب ${esc(t.name)}؟`, 'سجّل')) return;
+  await busy(b, async () => {
+    const r = await rpc('add_retail_on_account', {p_trader: t.id, p_cylinders: kg ? null : qv, p_kg: kg ? qv : null, p_unit_price: p, p_date: val('rad') || null, p_note: val('ran') || null});
+    toast(`انسجل ${fmt(r.total)} ل.س ✓`); const trs = await traders(true); S.c.trCur = trs.find(x => x.id === t.id); trSheet(); refreshBody(); }); };
 A.trRange = () => { S.c.trFrom = val('trFrom'); S.c.trTo = val('trTo'); trSheet(); };
 A.trEdit = () => { const t = S.c.trCur;
   setSheet(head('تعديل ' + esc(t.name)) + `<label class="f"><span>الاسم</span><input class="i" id="ten" value="${esc(t.name)}"></label>
@@ -709,6 +738,7 @@ A.payNew = async b => {
     <div id="accBox" hidden><div class="seg" id="pa"><button class="on" data-a="payAcc" data-v="current">الحساب الحالي (ل.س)</button><button data-a="payAcc" data-v="old_usd">الدولار القديم</button></div>
       <div class="seg" id="pc" hidden><button class="on" data-a="segPick" data-v="USD">دفع دولار</button><button data-a="segPick" data-v="SYP">دفع سوري (بسعر اليوم)</button></div></div>
     <label class="f"><span>المبلغ</span><input class="i n" id="pv" inputmode="decimal" data-dec="1"></label>
+    <label class="f"><span>تاريخ الدفع</span><input type="date" class="i" id="pdt" value="${S.date && S.date <= todayStr() ? S.date : todayStr()}" max="${todayStr()}"></label>
     <label class="f"><span>رقم الإشعار (شام كاش، اختياري)</span><input class="i" id="pr" dir="ltr"></label>
     <label class="f"><span>ملاحظة</span><input class="i" id="pn"></label>
     ${photoField('pph', 'صورة الإشعار (اختياري)')}
@@ -726,7 +756,7 @@ A.paySave = async b => {
   if (!await ask(`تسجيل ${fmt(amt)} ${cur === 'USD' ? '$' : 'ل.س'} ${METH[m]} من ${esc(name)}${acc === 'old_usd' ? ' على حساب الدولار القديم' : ''}؟`, 'سجّل')) return;
   await busy(b, async () => {
     const ph = await uploadPic('pph', 'payments');
-    await rpc('record_payment', {p_trader: Number(tid), p_amount: amt, p_method: m, p_account: acc, p_currency: cur, p_receipt_photo: ph, p_note: val('pn') || null, p_external_ref: val('pr') || null});
+    await rpc('record_payment', {p_trader: Number(tid), p_amount: amt, p_method: m, p_account: acc, p_currency: cur, p_receipt_photo: ph, p_note: val('pn') || null, p_external_ref: val('pr') || null, p_date: val('pdt') || null});
     S.c.tr = null; const t = (await traders(true)).find(x => String(x.id) === tid);
     const txt = `دفعة ${m === 'cash' ? 'نقدي' : 'شام كاش'} ${fmt(amt)}${cur === 'USD' ? '$' : ''}`;
     setSheet(head('انسجلت الدفعة ✓') + `<p>نص للغروب${t && t.whatsapp_group ? ' (' + esc(t.whatsapp_group) + ')' : ''}:</p><div class="pre" id="ptx">${esc(txt)}</div>

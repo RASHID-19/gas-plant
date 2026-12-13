@@ -438,7 +438,7 @@ function qNewForm(kind){
         $('#ndl').innerHTML = ds.map(d => `<option value="${esc(d.name)}">`).join(''); } catch (_) {} } });
   } else {
     setSheet(head('تسجيل جديد') + seg + `
-    <label class="f"><span>الشاري</span><select class="i" id="rb"><option value="">اختار…</option>${S.c.rb.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}<option value="new">➕ إضافة شخص آخر</option></select></label>
+    <label class="f"><span>الشاري</span><select class="i" id="rb"><option value="">اختار…</option>${S.c.rb.length ? `<optgroup label="زباين المفرق">${S.c.rb.map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</optgroup>` : ''}${S.c.qt.filter(t => t.kind === 'account').length ? `<optgroup label="تجار الجملة">${S.c.qt.filter(t => t.kind === 'account').map(t => `<option value="t${t.id}">${esc(t.name)}</option>`).join('')}</optgroup>` : ''}<option value="new">➕ إضافة شخص آخر</option></select></label>
     <label class="f" id="rbnBox" hidden><span>اسم الشخص</span><input class="i" id="rbn"></label>
     <label class="f"><span>عدد الجرات</span><input class="i n" id="rc" inputmode="numeric"></label>
     <label class="f"><span>سعر الجرة</span><input class="i n" id="rp" inputmode="decimal" data-dec="1"></label>
@@ -476,6 +476,9 @@ A.qSaveR = async (b) => {
   await busy(b, async () => {
     let name;
     if (bid === 'new') { name = val('rbn'); const r = await q(sb.from('retail_buyers').insert({plant_id: S.plant, name}).select('id').single()); bid = r.id; }
+    else if (bid[0] === 't') { const t = S.c.qt.find(x => 't' + x.id === bid) || {}; name = t.name;
+      await q(sb.from('retail_sales').insert({plant_id: S.plant, buyer_name: name, trader_id: t.id, cylinders: c, unit_price: p, currency: cur}));
+      closeSheet(true); toast(`انحفظ المفرق ✓ ${fmt(c * p)} ${CURS[cur]}`); refreshBody(); return; }
     else name = (S.c.rb.find(x => String(x.id) === bid) || {}).name;
     await q(sb.from('retail_sales').insert({plant_id: S.plant, buyer_name: name, retail_buyer_id: Number(bid), cylinders: c, unit_price: p, currency: cur}));
     closeSheet(true); toast(`انحفظ المفرق ✓ ${fmt(c * p)} ${CURS[cur]}`); refreshBody(); });

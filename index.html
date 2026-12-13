@@ -57,6 +57,7 @@ main{max-width:720px;margin:0 auto;padding:12px 12px 120px}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:46px;padding:8px 16px;border-radius:12px;background:var(--p);color:#fff;font-weight:700}
 .btn.a{background:var(--a);color:#1b1205}.btn.g{background:var(--g)}.btn.r{background:var(--r)}.btn.l{background:#e4eef4;color:var(--p)}.btn.s{min-height:38px;padding:4px 12px;font-size:14px}
 .btn.w{width:100%}.btn:disabled{opacity:.55}
+.btn.sv,.btn.sv:disabled{background:linear-gradient(180deg,#d9dde1,#b8bec4);color:#4a5259;opacity:1;cursor:not-allowed;box-shadow:inset 0 1px 0 #fff}
 .btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}.btns .btn{flex:1}
 [hidden]{display:none!important}
 label.f{display:block;margin-bottom:10px}
@@ -801,7 +802,7 @@ A.expSave = async b => { let t = val('et'); const a = nval('ea'); if (!a || isNa
 
 // ---------- الجرد (المحاسب) ----------
 A.dayClose = async b => {
-  if (!await ask(`بتسكّر يوم ${S.date}؟ الذكاء الصناعي بيبعت لكل تاجر مطابقتو بغروبو بأقرب تشييك.`, 'سكّر اليوم')) return;
+  if (!await ask(`هل أنت متأكد؟<br><span style="font-size:15px;font-weight:400">رح يتسكّر يوم ${S.date}، والذكاء الصناعي بيبعت لكل تاجر مطابقتو بغروبو. ما بتقدر تكبس الزر مرة تانية لهاليوم.</span>`, 'أكيد، سكّر اليوم')) return;
   await busy(b, async () => { await rpc('close_day', {p_plant: S.plant, p_date: S.date}); toast('تسكّر اليوم ✓'); refreshBody(); }); };
 VIEW.acc.rep = async () => {
   const mode = S.c.repM || 'day';
@@ -820,7 +821,7 @@ VIEW.acc.rep = async () => {
       <div class="kpi"><span>مصاريف</span><b>${fmt(r.expenses)}</b></div></div>`;
     if (r.not_approved > 0) h += `<div class="banner">${r.not_approved} حمولة لسا ما انوافق عليها</div>`;
     if (!dc) h += `<button class="btn a w" data-a="dayClose">✅ سكّر اليوم وابعت المطابقات</button>`;
-    else h += `<div class="card" id="dcBox"><div class="kv"><span>تسكّر اليوم</span><b>${hm(dc.closed_at)}</b></div>
+    else h += `<button class="btn w sv" id="dcDone" disabled>✓ سكّر اليوم وابعت المطابقات</button><div class="card" id="dcBox"><div class="kv"><span>تسكّر اليوم</span><b>${hm(dc.closed_at)}</b></div>
       <div class="kv"><span>المطابقات</span><b>${dc.mutabaqat_sent_at ? `<span class="pill g">انبعتت ✓ ${hm(dc.mutabaqat_sent_at)}</span>` : '<span class="pill b">بانتظار الذكاء الصناعي يبعتها</span>'}</b></div>
       ${dc.changed_after_close ? `<div class="card warn" style="margin:8px 0 0">⚠️ في تغيير بعد الإقفال عند ${dc.changed_trader_ids.length || 1} تاجر. الذكاء الصناعي بيبعتلهم مطابقة جديدة.</div>` : ''}</div>`;
     h += `<div class="sec"><span>رد على «باسم الله»</span></div><div class="pre" id="dtx">${esc(dayTxt)}</div><div class="btns"><button class="btn l" data-a="share" data-t="dtx">📤 انسخ</button></div>`;
@@ -1039,8 +1040,8 @@ VIEW.mgr.set = async () => {
     <div class="sec"><span>الحسابات</span></div><div class="card">${mems.map(m => `<div class="kv"><span>${esc(m.display_name || '')}</span><b>${devs.has(m.user_id) ? 'مطوّر السيستم' : (RN[m.role] || m.role)}${m.active ? '' : ' (موقوف)'}</b></div>`).join('')}
     <small style="color:var(--mut)">لإضافة حساب أو تغيير كلمة سر، احكي مع رشيد.</small></div>
     <div class="sec"><span>سجل التعديلات (آخر 30)</span></div>` +
-    (log.map(l => `<div class="row"><div class="rb"><b>${l.action === 'DELETE' ? 'حذف' : 'تعديل'} ${TN[l.table_name] || l.table_name} #${esc(l.row_id)}</b><small>${new Date(l.at).toLocaleString('en-GB', {timeZone: 'Asia/Damascus'})} · ${RN[l.actor_role] || l.actor_role || ''}${l.source === 'ai_whatsapp_command' ? ' · الذكاء الصناعي بأمر محمد' : ''}</small>
-      <small>${esc(diffTxt(l.before, l.after))}</small></div></div>`).join('') || '<div class="empty">ما في تعديلات</div>');
+    (log.map(l => `<div class="row"><div class="rb"><b>${l.action === 'REOPEN' ? 'فتح يوم مسكّر' : l.action === 'RESEND' ? 'إعادة إرسال المطابقات ليوم' : (l.action === 'DELETE' ? 'حذف' : 'تعديل') + ' ' + (TN[l.table_name] || l.table_name)} ${l.table_name === 'day_closes' ? '' : '#'}${esc(l.row_id)}</b><small>${new Date(l.at).toLocaleString('en-GB', {timeZone: 'Asia/Damascus'})} · ${RN[l.actor_role] || l.actor_role || ''}${l.source === 'ai_whatsapp_command' ? ' · الذكاء الصناعي بأمر محمد' : ''}</small>
+      <small>${esc(l.table_name === 'day_closes' ? ((l.after && l.after.note) || '') : diffTxt(l.before, l.after))}</small></div></div>`).join('') || '<div class="empty">ما في تعديلات</div>');
   if (S.admin) {
     const plants = await q(sb.from('plants').select('*').order('created_at'));
     h += `<div class="sec"><span>المعامل (لرشيد بس)</span></div>` + plants.map(p => `<div class="card"><div class="sw" style="border:0"><span><b>${esc(p.name)}</b> <small>(${esc(p.code)})</small><br><small>${p.subscription_active ? 'الاشتراك شغّال' : 'الاشتراك منتهي'}</small></span>

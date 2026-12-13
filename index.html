@@ -47,6 +47,9 @@ main{max-width:720px;margin:0 auto;padding:12px 12px 120px}
 .sec span{flex:1}
 .card{background:#fff;border-radius:14px;padding:12px;margin-bottom:10px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
 .card.warn{background:#fff7ec;border:1px solid #f6d3a8}
+.card.bad{background:#fdecec;border:1px solid #f3b4b4}.card.good{background:#e9f7ef;border:1px solid #b5e2c6;display:flex;justify-content:space-between;align-items:center}
+.row.flag{border:2px solid var(--r)}.rdot{display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--r);margin-inline-end:6px;vertical-align:middle;box-shadow:0 0 0 3px #fde8e8}
+.marks{display:flex;gap:4px;flex-wrap:wrap;margin-top:4px}.marks .pill{font-size:12px}
 .card.alert{background:#fdeeee;border:1px solid #f2c0c0}
 .empty{text-align:center;color:var(--mut);padding:28px 10px}
 .dnav{display:flex;align-items:center;gap:6px;margin-bottom:10px}
@@ -516,8 +519,11 @@ function aRow(l){
   const st = AST[l.status] || ['', 'n'];
   const sent = l.bill_sent_at ? ` · انبعتت ✓ ${hm(l.bill_sent_at)}` : '';
   const pillTxt = l.status === 'partial' ? `باقي ${fmt(l.remaining)}` : st[0];
-  return `<button class="row ${l.bill_sent_at ? 'done' : ''}" data-a="aLoad" data-id="${l.id}"><div class="rb"><b>${esc(l.trader_name)}${l.count_mismatch ? ' ⚠️' : ''}</b>
-    <small>${l.driver_name ? esc(l.driver_name) + ' · ' : ''}${l.full_weight ? fmt(l.net_kg) + ' كغ · ' + fmt(l.cylinders, 1) + ' جرة' : 'فارغ ' + fmt(l.empty_weight) + ' كغ'}${sent}</small></div>
+  const marks = (l.ai_flag ? `<span class="pill r" title="${esc(l.ai_flag)}">🔴 لازم تنتبه</span>` : '')
+    + (l.needs_resend ? '<span class="pill o">بانتظار إعادة الإرسال</span>' : '')
+    + (l.verified_at ? '<span class="pill g">تم التحقق ✓</span>' : '');
+  return `<button class="row ${l.bill_sent_at ? 'done' : ''}${l.ai_flag ? ' flag' : ''}" data-a="aLoad" data-id="${l.id}"><div class="rb"><b>${l.ai_flag ? '<i class="rdot"></i>' : ''}${esc(l.trader_name)}${l.count_mismatch ? ' ⚠️' : ''}</b>
+    <small>${l.driver_name ? esc(l.driver_name) + ' · ' : ''}${l.full_weight ? fmt(l.net_kg) + ' كغ · ' + fmt(l.cylinders, 1) + ' جرة' : 'فارغ ' + fmt(l.empty_weight) + ' كغ'}${sent}</small>${marks ? `<span class="marks">${marks}</span>` : ''}</div>
     <div class="amt">${l.bill != null ? fmt(l.bill) : (l.bill_preview != null ? fmt(l.bill_preview) : '')}<span class="pill ${st[1]}" style="display:block;margin-top:2px">${pillTxt}</span></div></button>`;
 }
 A.setPrice = async b => { const p = nval('pp' + b.dataset.id); if (!p || isNaN(p)) return toast('اكتب السعر', 1);
@@ -550,6 +556,8 @@ function aLoadSheet(l){
     <div class="kv"><span>السعر</span><b>${l.price_per_cylinder || l.trader_price ? fmt(l.price_per_cylinder || l.trader_price) : 'بانتظار السعر'}</b></div>
     ${l.bill != null ? `<div class="kv"><span>الفاتورة</span><b class="big">${fmt(l.bill)}</b></div>${Number(l.discount) ? `<div class="kv"><span>حسم</span><b>${fmt(l.discount)}</b></div>` : ''}
       <div class="kv"><span>مدفوع منها</span><b>${fmt(l.paid)}</b></div><div class="kv"><span>باقي</span><b>${fmt(l.remaining)}</b></div>` : ''}</div>`;
+  if (l.ai_flag) h += `<div class="card bad"><b>🔴 الذكاء الصناعي ما بعت الفاتورة</b><div>${esc(l.ai_flag)}</div><small>شيّك عليها، وإذا كلشي تمام اكبس تم التحقق.</small></div>`;
+  if (l.needs_resend) h += `<div class="card warn">انعدّلت الحمولة بعد ما انبعتت الفاتورة. الذكاء الصناعي بيمحي القديمة وبيبعت الجديدة بأول تشييك، أو ابعتها إنت وكبس "انبعت التصحيح".</div>`;
   if (l.count_mismatch) h += `<div class="card warn">⚠️ الوزن بيطلع <b>${fmt(net / l.kg_per_cylinder, 1)}</b> جرة بس المكتوب <b>${l.full_count}</b> جرة مليانة. تأكد من الوزن.</div>`;
   h += `<div class="btns">${l.empty_photo ? `<button class="btn l" data-a="pic" data-p="${esc(l.empty_photo)}" data-t="صورة الفارغ">📷 الفارغ</button>` : ''}${l.full_photo ? `<button class="btn l" data-a="pic" data-p="${esc(l.full_photo)}" data-t="صورة المليان">📷 المليان</button>` : ''}</div>`;
   if (l.status === 'not_approved') {
@@ -560,11 +568,17 @@ function aLoadSheet(l){
   } else if (l.approved_at && !l.bill_sent_at) {
     h += `<div class="sec"><span>نص الفاتورة لغروب ${esc(l.whatsapp_group || l.trader_name)}</span></div><div class="pre" id="btxt">${esc(billText(l))}</div>
       <div class="btns"><button class="btn" data-a="share" data-t="btxt">📤 انسخ / شارك</button><button class="btn g" data-a="sent" data-id="${l.id}">انبعتت ✓</button></div>`;
+  } else if (l.bill_sent_at && l.needs_resend) {
+    h += `<div class="sec"><span>الفاتورة الجديدة لغروب ${esc(l.whatsapp_group || l.trader_name)}</span></div><div class="pre" id="btxt">${esc(billText(l))}</div>
+      <div class="btns"><button class="btn" data-a="share" data-t="btxt">📤 انسخ / شارك</button><button class="btn g" data-a="sent" data-id="${l.id}">انبعت التصحيح ✓</button></div>`;
   } else if (l.bill_sent_at) {
-    h += `<p style="color:var(--mut)">تمت الموافقة والإرسال ✓ ${hm(l.bill_sent_at)}</p><div class="pre" id="btxt">${esc(billText(l))}</div><div class="btns"><button class="btn l" data-a="share" data-t="btxt">📤 انسخ مرة تانية</button></div>`;
+    h += `<p style="color:var(--mut)">تمت الموافقة والإرسال ✓ ${hm(l.bill_sent_at)}${l.bill_sent_count > 1 ? ' (انبعتت ' + l.bill_sent_count + ' مرات)' : ''}</p><div class="pre" id="btxt">${esc(billText(l))}</div><div class="btns"><button class="btn l" data-a="share" data-t="btxt">📤 انسخ مرة تانية</button></div>`;
   } else if (l.status === 'waiting_price') {
     h += `<div class="card warn">حدد سعر ${esc(l.trader_name)} من فوق (تجار جدد بانتظار السعر) أو من صفحة التجار.</div>`;
   }
+  if (l.full_weight) h += l.verified_at
+    ? `<div class="card good">تم التحقق ✓ ${hm(l.verified_at)} <button class="btn s l" data-a="unverify" data-id="${l.id}">إلغاء</button></div>`
+    : `<button class="btn w" data-a="verify" data-id="${l.id}">✔️ تم التحقق</button>`;
   if (isMgr()) h += `<div class="btns"><button class="btn l" data-a="fixLoad" data-id="${l.id}">✏️ تصحيح (المدير)</button><button class="btn r" data-a="delLoad" data-id="${l.id}">🗑️ حذف</button></div>`;
   sheet(h);
   const di = $('#disc'); if (di) di.addEventListener('input', () => { const raw = net / l.kg_per_cylinder * l.trader_price; $('#bp').textContent = fmt(Math.max(0, roundBill(raw) - (nval('disc') || 0))); });
@@ -572,7 +586,9 @@ function aLoadSheet(l){
 A.approve = async b => { const l = S.c.al[b.dataset.id]; const d = nval('disc') || 0; if (isNaN(d)) return toast('الحسم غلط', 1);
   await busy(b, async () => { await rpc('approve_load', {p_load: l.id, p_discount: d});
     const nl = (await q(sb.from('v_loads').select('*').eq('id', l.id)))[0]; S.c.al[l.id] = nl; aLoadSheet(nl); sheetBack = () => refreshBody(); toast('انوافقت ✓ ابعت الفاتورة'); }); };
-A.sent = async b => { await busy(b, async () => { await rpc('mark_bill_sent', {p_load: Number(b.dataset.id)}); closeSheet(true); toast('تمام ✓'); refreshBody(); }); };
+A.verify = async b => { await busy(b, async () => { await rpc('verify_load', {p_load: Number(b.dataset.id)}); closeSheet(true); toast('تم التحقق ✓'); refreshBody(); }); };
+A.unverify = async b => { await busy(b, async () => { await rpc('unverify_load', {p_load: Number(b.dataset.id)}); closeSheet(true); refreshBody(); }); };
+A.sent = async b => { await busy(b, async () => { const t = $('#btxt'); await rpc('mark_bill_sent', {p_load: Number(b.dataset.id), p_text: t ? t.textContent : null}); closeSheet(true); toast('تمام ✓'); refreshBody(); }); };
 A.share = async b => { const t = document.getElementById(b.dataset.t).textContent;
   try { await navigator.clipboard.writeText(t); toast('انتسخ ✓ الصقه بالغروب'); }
   catch (_) { if (navigator.share) { try { await navigator.share({text: t}); } catch (__) {} } else toast('ما قدرت انسخ، حدد النص وانسخه بإيدك', 1); } };

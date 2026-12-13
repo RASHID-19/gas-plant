@@ -304,7 +304,8 @@ VIEW.qabban.loads = async () => {
   const [loads, old, retail] = await Promise.all([
     q(sb.from('qabban_loads').select('*').eq('plant_id', S.plant).eq('load_date', d).order('empty_at', {ascending: false})),
     q(sb.from('qabban_loads').select('*').eq('plant_id', S.plant).eq('status', 'waiting_fill').lt('load_date', d).order('empty_at')),
-    q(sb.from('retail_sales').select('*').eq('plant_id', S.plant).eq('sale_date', d).order('sold_at', {ascending: false}))]);
+    q(sb.from('retail_sales').select('*').eq('plant_id', S.plant).eq('sale_date', d).order('sold_at', {ascending: false})),
+    q(sb.from('plant_settings').select('qabban_can_record_cash').eq('plant_id', S.plant))]).then(r => { S.c.qcash = !!(r[3][0] || {}).qabban_can_record_cash; return r; });
   S.c.ql = {}; [...loads, ...old].forEach(l => S.c.ql[l.id] = l);
   const wait = [...old, ...loads.filter(l => l.status === 'waiting_fill')];
   const kg = loads.reduce((s, l) => s + Number(l.net_kg || 0), 0);
@@ -312,6 +313,7 @@ VIEW.qabban.loads = async () => {
   let h = `<div class="kpis"><div class="kpi"><span>حمولات اليوم</span><b>${loads.length}</b></div><div class="kpi ${wait.length ? 'r' : ''}"><span>بانتظار التعبئة</span><b>${wait.length}</b></div>
     <div class="kpi"><span>كيلو طالع</span><b>${fmt(kg)}</b></div><div class="kpi"><span>مفرق اليوم</span><b>${retail.length}</b></div></div>`;
   if (old.length) h += `<div class="sec"><span>من أيام قبل، لسا ما انوزنت مليانة</span></div>` + old.map(qRow).join('');
+  if (S.c.qcash) h += `<button class="btn w" data-a="qPay" style="margin-bottom:12px">💵 استلمت دفعة نقدي من تاجر</button>`;
   h += `<div class="sec"><span>حمولات اليوم (جملة)</span></div>`;
   h += loads.length ? loads.map(qRow).join('') : `<div class="empty">ما في حمولات لسا. كبّس + لتسجّل أول حمولة.</div>`;
   if (retail.length) {
@@ -328,6 +330,22 @@ function qRow(l){
     <small>${l.driver_name ? esc(l.driver_name) + ' · ' : ''}فارغ ${l.empty_count}${l.full_weight ? ` · صافي ${fmt(l.net_kg)} كغ` : ` · ${fmt(l.empty_weight)} كغ`} · ${hm(l.empty_at)}${extra}</small></div><span class="pill ${st[1]}">${st[0]}</span></button>`;
 }
 const A = {};
+A.qPay = async () => {
+  const trs = await q(sb.from('qabban_traders').select('*').eq('plant_id', S.plant).eq('active', true).order('name'));
+  sheet(head('دفعة نقدي') + `<label class="f"><span>التاجر</span><select class="i" id="qpt"><option value="">اختار…</option>${trs.map(t => `<option value="${t.id}">${esc(t.name)}${t.kind === 'cash' ? ' (نقدي)' : ''}</option>`).join('')}</select></label>
+    <label class="f"><span>المبلغ (ليرة سوري)</span><input class="i n" id="qpv" inputmode="decimal" data-dec="1"></label>
+    <label class="f"><span>ملاحظة (اختياري)</span><input class="i" id="qpn"></label>
+    <button class="btn a w" data-a="qPaySave">حفظ</button>`);
+};
+A.qPaySave = async b => {
+  const tid = val('qpt'), amt = nval('qpv'); if (!tid) return toast('اختار التاجر', 1); if (!amt || isNaN(amt) || amt <= 0) return toast('اكتب المبلغ', 1);
+  const name = $('#qpt').selectedOptions[0].textContent;
+  if (!await ask(`استلمت ${fmt(amt)} ل.س نقدي من ${esc(name)}؟`, 'سجّل')) return;
+  await busy(b, async () => {
+    await rpc('record_payment', {p_trader: Number(tid), p_amount: amt, p_method: 'cash', p_account: 'current', p_currency: 'SYP', p_note: val('qpn') || 'استلام نقدي على القبان'});
+    closeSheet(); toast(`انسجلت ✓ ${fmt(amt)} من ${name}`); refreshBody();
+  });
+};
 A.qLoad = (b) => { const l = S.c.ql[b.dataset.id]; if (!l) return;
   if (l.status === 'waiting_fill') return qFull(l);
   if (l.status === 'cash_ready' || l.status === 'cash_partial') return qCash(l);
@@ -934,7 +952,7 @@ A.rateSave = async b => { const u = nval('ru'), t = nval('rtr'); if (!u || isNaN
   await busy(b, async () => { await q(sb.from('exchange_rates').upsert({plant_id: S.plant, rate_date: todayStr(), usd_syp: u, try_syp: t}, {onConflict: 'plant_id,rate_date'})); toast('انحفظ ✓'); refreshBody(); }); };
 
 // ---------- الإعدادات ----------
-const SETS = [['accountant_can_export_pdf', 'المحاسب بيقدر يطلّع PDF'], ['accountant_sets_new_trader_price', 'المحاسب بيحدد سعر التاجر الجديد'], ['accountant_can_change_prices', 'المحاسب بيقدر يغيّر سعر تاجر قديم'], ['qabban_can_record_cash', 'القبّان بيقدر يسجّل قبض نقدي']];
+const SETS = [['accountant_can_export_pdf', 'المحاسب بيقدر يطلّع PDF'], ['accountant_sets_new_trader_price', 'المحاسب بيحدد سعر التاجر الجديد'], ['accountant_can_change_prices', 'المحاسب بيقدر يغيّر سعر تاجر قديم'], ['qabban_can_record_cash', 'القبّان بيقدر يستلم دفعات نقدي من التجار']];
 VIEW.mgr.set = async () => {
   const [st, mems, log] = await Promise.all([q(sb.from('plant_settings').select('*').eq('plant_id', S.plant)), q(sb.from('plant_members').select('*').eq('plant_id', S.plant)),
     q(sb.from('edit_log').select('*').eq('plant_id', S.plant).order('at', {ascending: false}).limit(30))]);

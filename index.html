@@ -800,11 +800,16 @@ A.expSave = async b => { let t = val('et'); const a = nval('ea'); if (!a || isNa
     closeSheet(true); toast('انحفظ ✓'); refreshBody(); }); };
 
 // ---------- الجرد (المحاسب) ----------
+A.dayClose = async b => {
+  if (!await ask(`بتسكّر يوم ${S.date}؟ الذكاء الصناعي بيبعت لكل تاجر مطابقتو بغروبو بأقرب تشييك.`, 'سكّر اليوم')) return;
+  await busy(b, async () => { await rpc('close_day', {p_plant: S.plant, p_date: S.date}); toast('تسكّر اليوم ✓'); refreshBody(); }); };
 VIEW.acc.rep = async () => {
   const mode = S.c.repM || 'day';
   let h = `<div class="seg"><button class="${mode === 'day' ? 'on' : ''}" data-a="repM" data-v="day">خلصنا اليوم</button><button class="${mode === 'range' ? 'on' : ''}" data-a="repM" data-v="range">جرد فترة</button></div>`;
   if (mode === 'day') {
-    const r = await rpc('day_close', {p_plant: S.plant, p_date: S.date}); await traders();
+    const [r, dcs] = await Promise.all([rpc('day_close', {p_plant: S.plant, p_date: S.date}),
+      q(sb.from('day_closes').select('*').eq('plant_id', S.plant).eq('close_date', S.date)), traders()]);
+    const dc = dcs[0];
     const cyl = Math.round(Number(r.kg) / 9.5);
     const pbm = r.payments_by_method || {}, rbc = r.retail_by_currency || {};
     const dayTxt = `مجموع اليوم ${r.date}\nعدد الحمولات: ${r.loads}\nالكيلو: ${fmt(r.kg)}\nالجرات: ${fmt(cyl)}`;
@@ -814,11 +819,15 @@ VIEW.acc.rep = async () => {
       ${Object.keys(rbc).length ? `<div class="kpi"><span>مفرق</span><b style="font-size:16px">${Object.entries(rbc).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join('<br>')}</b></div>` : ''}
       <div class="kpi"><span>مصاريف</span><b>${fmt(r.expenses)}</b></div></div>`;
     if (r.not_approved > 0) h += `<div class="banner">${r.not_approved} حمولة لسا ما انوافق عليها</div>`;
+    if (!dc) h += `<button class="btn a w" data-a="dayClose">✅ سكّر اليوم وابعت المطابقات</button>`;
+    else h += `<div class="card" id="dcBox"><div class="kv"><span>تسكّر اليوم</span><b>${hm(dc.closed_at)}</b></div>
+      <div class="kv"><span>المطابقات</span><b>${dc.mutabaqat_sent_at ? `<span class="pill g">انبعتت ✓ ${hm(dc.mutabaqat_sent_at)}</span>` : '<span class="pill b">بانتظار الذكاء الصناعي يبعتها</span>'}</b></div>
+      ${dc.changed_after_close ? `<div class="card warn" style="margin:8px 0 0">⚠️ في تغيير بعد الإقفال عند ${dc.changed_trader_ids.length || 1} تاجر. الذكاء الصناعي بيبعتلهم مطابقة جديدة.</div>` : ''}</div>`;
     h += `<div class="sec"><span>رد على «باسم الله»</span></div><div class="pre" id="dtx">${esc(dayTxt)}</div><div class="btns"><button class="btn l" data-a="share" data-t="dtx">📤 انسخ</button></div>`;
     h += `<div class="sec"><span>مطابقة كل تاجر</span></div>`;
     (r.traders || []).forEach((t, i) => {
       const prev = Number(t.balance) - Number(t.bills) + Number(t.paid_today); const bt = balTxt(t.balance);
-      const txt = `مطابقة ${t.name} ${r.date}\nالرصيد السابق: ${balTxt(prev).t}\nفواتير اليوم: ${fmt(t.bills)}\nدفعات اليوم: ${fmt(t.paid_today)}\nالرصيد: ${bt.t} سوري`;
+      const txt = `مطابقة ${t.name} ${r.date}\nالرصيد السابق: ${balTxt(prev).t}\nفواتير اليوم: ${fmt(t.bills)}\nدفعات اليوم: ${fmt(t.paid_today)}\nالرصيد: ${bt.t} سوري\nفي حال عدم الرد سيتم تثبيت هذه المطابقة`;
       h += `<div class="card"><div class="kv"><span><b>${esc(t.name)}</b> · ${t.loads} حمولة · ${fmt(t.kg)} كغ</span><b><span class="pill ${bt.c}">${bt.t}</span></b></div>
         <details><summary style="cursor:pointer;color:var(--p);font-weight:700;padding:6px 0">نص المطابقة</summary><div class="pre" id="mt${i}">${esc(txt)}</div><div class="btns"><button class="btn l s" data-a="share" data-t="mt${i}">📤 انسخ</button></div></details></div>`;
     });

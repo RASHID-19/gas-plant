@@ -545,6 +545,7 @@ function billText(l, disc){
   const price = l.price_per_cylinder || l.trader_price; const bill = l.bill != null ? l.bill : Math.max(0, roundBill(cyl * price) - (disc || 0));
   const lines = [`فاتورة ${l.trader_name}`, `التاريخ: ${l.load_date}`];
   if (l.driver_name) lines.push(`الشوفير: ${l.driver_name}`);
+  if (l.empty_count != null) lines.push(`الجرات الفارغة: ${fmt(l.empty_count)}`);
   lines.push(`القائم: ${fmt(l.full_weight)}`, `الفارغ: ${fmt(l.empty_weight)}`, `الصافي: ${fmt(net)} كيلو`, `لنا: ${fmt(cyl, 1)} × ${fmt(price)}`);
   const d = l.bill != null ? Number(l.discount || 0) : (disc || 0);
   if (d > 0) lines.push(`حسم: ${fmt(d)}`);

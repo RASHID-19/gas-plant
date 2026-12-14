@@ -829,7 +829,12 @@ VIEW.acc.rep = async () => {
     h += `<div class="sec"><span>مطابقة كل تاجر</span></div>`;
     (r.traders || []).forEach((t, i) => {
       const prev = Number(t.balance) - Number(t.bills) + Number(t.paid_today); const bt = balTxt(t.balance);
-      const txt = `مطابقة ${t.name} ${r.date}\n\nالرصيد السابق: ${balTxt(prev).t}\n\nفواتير اليوم: ${fmt(t.bills)}\n\nدفعات اليوم: ${fmt(t.paid_today)}\n\nالرصيد: ${bt.t} سوري\n\n*في حال عدم الرد سيتم تثبيت هذه المطابقة*`;
+      const tr = (S.c.tr || []).find(x => x.id === t.trader_id) || {}; const usd = Number(tr.old_usd_remaining || 0);
+      const mb = v => { const x = balTxt(v).t; return x === 'صافي' ? '(0)صافي' : x; };
+      const lines = [`مطابقة ${t.name} ${r.date}`, `~الرصيد السابق: ${mb(prev)}~`, `فواتير اليوم: ${fmt(t.bills)}`, `دفعات اليوم: ${fmt(t.paid_today)}`];
+      if (usd > 0) lines.push(`دولار قديم: ${fmt(usd)}$`);
+      lines.push(`*الرصيد الحالي : ${mb(t.balance)} سوري*`, '*في حال عدم الرد سيتم تثبيت هذه المطابقة*');
+      const txt = lines.join('\n\n');
       h += `<div class="card"><div class="kv"><span><b>${esc(t.name)}</b> · ${t.loads} حمولة · ${fmt(t.kg)} كغ</span><b><span class="pill ${bt.c}">${bt.t}</span></b></div>
         <details><summary style="cursor:pointer;color:var(--p);font-weight:700;padding:6px 0">نص المطابقة</summary><div class="pre" id="mt${i}">${esc(txt)}</div><div class="btns"><button class="btn l s" data-a="share" data-t="mt${i}">📤 انسخ</button></div></details></div>`;
     });

@@ -271,7 +271,7 @@ async function render(){
   const tab = S.tab[S.app];
   $('#root').innerHTML = `<header class="hd"><h1>${esc(APPS[S.app])}<small>${esc(m.plant_name || '')} · ${esc(m.display_name || '')}</small></h1>
     ${S.mems.length > 1 ? '<button class="ib" data-a="plants" aria-label="غيّر المعمل">🏭</button>' : ''}
-    <button class="ib" data-a="refresh" aria-label="حدّث">⟳</button><button class="ib" data-a="logout" aria-label="اطلع">⎋</button></header>
+    ${(S.role === 'manager' || S.role === 'accountant') ? '<button class="ib" data-a="push" aria-label="الإشعارات">🔔</button>' : ''}<button class="ib" data-a="refresh" aria-label="حدّث">⟳</button><button class="ib" data-a="logout" aria-label="اطلع">⎋</button></header>
     ${apps.length > 1 ? `<div class="apps">${apps.map(a => `<button class="${a === S.app ? 'on' : ''}" data-a="app" data-v="${a}">${APPS[a]}</button>`).join('')}</div>` : ''}
     <main id="main">${m.subscription_active === false ? '<div class="banner r">الاشتراك منتهي. فيك تشوف البيانات بس ما فيك تسجّل شي جديد.</div>' : ''}<div id="body"><div class="spin"></div></div></main>
     ${tabs.length > 1 ? `<nav class="nav">${tabs.map(t => `<button class="${t[0] === tab ? 'on' : ''}" data-a="tab" data-v="${t[0]}"><i>${t[2]}</i>${t[1]}</button>`).join('')}</nav>` : ''}
@@ -545,11 +545,11 @@ function billText(l, disc){
   const price = l.price_per_cylinder || l.trader_price; const bill = l.bill != null ? l.bill : Math.max(0, roundBill(cyl * price) - (disc || 0));
   const lines = [`فاتورة ${l.trader_name}`, `التاريخ: ${l.load_date}`];
   if (l.driver_name) lines.push(`الشوفير: ${l.driver_name}`);
-  lines.push(`القائم: ${fmt(l.full_weight)}`, `الفارغ: ${fmt(l.empty_weight)}`, `الصافي: ${fmt(net)} كيلو`, `الجرات: ${fmt(cyl, 1)} × ${fmt(price)}`);
+  lines.push(`القائم: ${fmt(l.full_weight)}`, `الفارغ: ${fmt(l.empty_weight)}`, `الصافي: ${fmt(net)} كيلو`, `لنا: ${fmt(cyl, 1)} × ${fmt(price)}`);
   const d = l.bill != null ? Number(l.discount || 0) : (disc || 0);
   if (d > 0) lines.push(`حسم: ${fmt(d)}`);
   lines.push(`المبلغ: ${fmt(bill)} سوري`);
-  return lines.join('\n');
+  return lines.join('\n\n');
 }
 A.aLoad = b => aLoadSheet(S.c.al[b.dataset.id]);
 function aLoadSheet(l){
@@ -828,7 +828,7 @@ VIEW.acc.rep = async () => {
     h += `<div class="sec"><span>مطابقة كل تاجر</span></div>`;
     (r.traders || []).forEach((t, i) => {
       const prev = Number(t.balance) - Number(t.bills) + Number(t.paid_today); const bt = balTxt(t.balance);
-      const txt = `مطابقة ${t.name} ${r.date}\nالرصيد السابق: ${balTxt(prev).t}\nفواتير اليوم: ${fmt(t.bills)}\nدفعات اليوم: ${fmt(t.paid_today)}\nالرصيد: ${bt.t} سوري\nفي حال عدم الرد سيتم تثبيت هذه المطابقة`;
+      const txt = `مطابقة ${t.name} ${r.date}\n\nالرصيد السابق: ${balTxt(prev).t}\n\nفواتير اليوم: ${fmt(t.bills)}\n\nدفعات اليوم: ${fmt(t.paid_today)}\n\nالرصيد: ${bt.t} سوري\n\n*في حال عدم الرد سيتم تثبيت هذه المطابقة*`;
       h += `<div class="card"><div class="kv"><span><b>${esc(t.name)}</b> · ${t.loads} حمولة · ${fmt(t.kg)} كغ</span><b><span class="pill ${bt.c}">${bt.t}</span></b></div>
         <details><summary style="cursor:pointer;color:var(--p);font-weight:700;padding:6px 0">نص المطابقة</summary><div class="pre" id="mt${i}">${esc(txt)}</div><div class="btns"><button class="btn l s" data-a="share" data-t="mt${i}">📤 انسخ</button></div></details></div>`;
     });
@@ -1063,6 +1063,51 @@ A.subT = async b => { const on = b.dataset.v === '1'; if (!await ask(on ? 'تش�
 A.close = () => closeSheet();
 A.refresh = () => { S.c.tr = null; refreshBody(); };
 A.logout = logout;
+
+// ---------- إشعارات الموبايل ----------
+const PUSH_FN = CFG.url + '/functions/v1/notify-pending';
+const pushOK = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+function b64u(s){ const p = '='.repeat((4 - s.length % 4) % 4); const b = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(b, c => c.charCodeAt(0)); }
+async function pushSub(){ if (!pushOK()) return null; const r = await navigator.serviceWorker.getRegistration(); return r ? r.pushManager.getSubscription() : null; }
+async function pushKick(){ try { await fetch(PUSH_FN, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}); } catch (e) {} }
+A.push = async () => {
+  let h = head('🔔 الإشعارات');
+  if (isIOS() && !isStandalone()) h += '<p>عالآيفون لازم أول شي تضيف البرنامج للشاشة الرئيسية: من سفاري كبوس زر المشاركة ⬆️، بعدين "إضافة إلى الشاشة الرئيسية"، وافتح البرنامج من الأيقونة وارجع لهون.</p>';
+  else if (!pushOK()) h += '<p>هالمتصفح ما بيدعم الإشعارات. جرّب من كروم عالأندرويد، أو من الأيقونة عالآيفون.</p>';
+  else {
+    const sub = await pushSub(); const perm = Notification.permission;
+    h += `<p>بيوصلك إشعار عالموبايل لما حمولة تصير <b>بانتظار الموافقة</b>.</p>`;
+    if (perm === 'denied') h += '<div class="card alert">الإشعارات ممنوعة لهالبرنامج. فعّلها من إعدادات الموبايل (إعدادات الموقع أو التطبيق ← الإشعارات ← سماح) وارجع لهون.</div>';
+    h += sub ? `<div class="card" style="color:#1b7f3b">✓ الإشعارات شغالة على هالجهاز</div><button class="btn w" data-a="pushTest">جرّب إشعار</button><button class="btn l w" data-a="pushOff" style="margin-top:8px">وقّف الإشعارات على هالجهاز</button>`
+             : `<button class="btn a w" data-a="pushOn">🔔 شغّل الإشعارات على هالجهاز</button>`;
+  }
+  sheet(h);
+};
+A.pushOn = async () => {
+  try {
+    const perm = await Notification.requestPermission(); if (perm !== 'granted') { toast('ما انسمح بالإشعارات', 1); return A.push(); }
+    const key = (await sb.rpc('get_vapid_public_key')).data; if (!key) { await pushKick(); }
+    const k2 = key || (await sb.rpc('get_vapid_public_key')).data; if (!k2) throw new Error('الإشعارات لسا مو جاهزة عالسيرفر');
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) sub = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64u(k2)});
+    const j = sub.toJSON();
+    const {error} = await sb.rpc('push_subscribe', {p_plant: S.plant, p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth, p_ua: navigator.userAgent});
+    if (error) throw error;
+    toast('✓ انشغلت الإشعارات'); A.push();
+  } catch (e) { toast(errMsg(e), 1); }
+};
+A.pushTest = async () => {
+  const {error} = await sb.rpc('push_test', {p_plant: S.plant}); if (error) return toast(errMsg(error), 1);
+  await pushKick(); toast('انبعت إشعار تجربة، لازم يوصلك هلق');
+};
+A.pushOff = async () => {
+  const sub = await pushSub(); if (sub) { await sb.rpc('push_unsubscribe', {p_endpoint: sub.endpoint}); await sub.unsubscribe(); }
+  toast('وقّفنا الإشعارات على هالجهاز'); A.push();
+};
+
 A.app = b => { S.app = b.dataset.v; localStorage.app = S.app; render(); };
 A.tab = b => { closeSheet(true); S.tab[S.app] = b.dataset.v; render(); };
 A.day = b => { const v = Number(b.dataset.v); S.date = v === 0 ? todayStr() : addDays(S.date, v); if (S.date > todayStr()) S.date = todayStr(); refreshBody(); };
@@ -1074,7 +1119,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ov')) 
 sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT' && S.user) { S.user = null; vLogin(); } });
 boot();
 
-if('serviceWorker' in navigator && location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{});}
+if('serviceWorker' in navigator && location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{}); navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'refresh' && S.plant) render(); });}
 </script>
 </body>
 </html>

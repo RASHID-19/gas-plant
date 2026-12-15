@@ -319,6 +319,7 @@ VIEW.qabban.loads = async () => {
   const wait = [...old, ...loads.filter(l => l.status === 'waiting_fill')];
   const kg = loads.reduce((s, l) => s + Number(l.net_kg || 0), 0);
   const rTot = {}; retail.forEach(r => rTot[r.currency] = (rTot[r.currency] || 0) + Number(r.total));
+  const rLeft = retLeft(retail);
   let h = `<div class="kpis"><div class="kpi"><span>حمولات اليوم</span><b>${loads.length}</b></div><div class="kpi ${wait.length ? 'r' : ''}"><span>بانتظار التعبئة</span><b>${wait.length}</b></div>
     <div class="kpi"><span>كيلو طالع</span><b>${fmt(kg)}</b></div><div class="kpi"><span>مفرق اليوم</span><b>${retail.length}</b></div></div>`;
   if (old.length) h += `<div class="sec"><span>من أيام قبل، لسا ما انوزنت مليانة</span></div>` + old.map(qRow).join('');
@@ -326,8 +327,8 @@ VIEW.qabban.loads = async () => {
   h += `<div class="sec"><span>حمولات اليوم (جملة)</span></div>`;
   h += loads.length ? loads.map(qRow).join('') : `<div class="empty">ما في حمولات لسا. كبّس + لتسجّل أول حمولة.</div>`;
   if (retail.length) {
-    h += `<div class="sec"><span>مفرق اليوم</span><small>${Object.entries(rTot).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join(' · ')}</small></div>`;
-    h += retail.map(r => Number(r.total) === 0 ? `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>${r.kg ? fmt(r.kg) + ' كغ' : fmt(r.cylinders) + ' جرة'} · ${hm(r.sold_at)}</small></div><div class="amt"><span class="pill o">بانتظار السعر</span></div></div>` : `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>${r.kg ? `${fmt(r.kg)} كغ × ${fmt(Math.round(Number(r.total) / Number(r.kg) * 100) / 100)} للكيلو` : `${fmt(r.cylinders)} جرة × ${fmt(r.unit_price)}`} ${CURS[r.currency]} · ${hm(r.sold_at)}</small></div><div class="amt">${fmt(r.total)}<small>${CUR[r.currency]}</small></div></div>`).join('');
+    h += `<div class="sec"><span>مفرق اليوم</span><small>${Object.entries(rTot).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join(' · ')}${rLeft}</small></div>`;
+    h += retail.map(retRow).join('');
   }
   return h;
 };
@@ -451,7 +452,8 @@ function qNewForm(kind){
     <label class="f"><span id="rpl">سعر الجرة</span><input class="i n" id="rp" inputmode="decimal" data-dec="1"></label>
     <div class="seg" id="rcur"><button class="on" data-a="segPick" data-v="SYP">ل.س</button><button data-a="segPick" data-v="TRY">ليرة تركية</button><button data-a="segPick" data-v="USD">دولار</button></div>
     <div id="rTot"></div>
-    <button class="btn a w" data-a="qSaveR">حفظ</button>`);
+    <button class="btn a w" data-a="qSaveR" data-c="1">حفظ وقبضت</button>
+    <button class="btn w" data-a="qSaveR" style="margin-top:8px">حفظ، لسا ما قبضت</button>`);
     $('#rb').addEventListener('change', e => { $('#rbnBox').hidden = e.target.value !== 'new'; $('#rwnBox').hidden = e.target.value !== 'walk'; });
     const upd = () => { const c = nval('rc'), p = nval('rp'); $('#rTot').innerHTML = c && p ? `<div class="card">المجموع: <b>${fmt(c * p)}</b> ${CUR[segVal('rcur')]}</div>` : ''; };
     $('#rc').addEventListener('input', upd); $('#rp').addEventListener('input', upd); $('#rcur').addEventListener('click', () => setTimeout(upd));
@@ -493,12 +495,18 @@ A.qSaveR = async (b) => {
       bid = w.id; }
     else if (bid === 'new') { name = val('rbn'); const r = await q(sb.from('retail_buyers').insert({plant_id: S.plant, name}).select('id').single()); bid = r.id; }
     else if (bid[0] === 't') { const t = S.c.qt.find(x => 't' + x.id === bid) || {}; name = t.name;
-      await q(sb.from('retail_sales').insert({plant_id: S.plant, buyer_name: name, trader_id: t.id, ...qty, currency: cur}));
-      closeSheet(true); toast(`انحفظ المفرق ✓ ${fmt(c * p)} ${CURS[cur]}`); refreshBody(); return; }
+      const ins = await q(sb.from('retail_sales').insert({plant_id: S.plant, buyer_name: name, trader_id: t.id, ...qty, currency: cur}).select('id').single());
+      await retDone(ins, b, c * p, cur); return; }
     else name = (S.c.rb.find(x => String(x.id) === bid) || {}).name;
-    await q(sb.from('retail_sales').insert({plant_id: S.plant, buyer_name: name, retail_buyer_id: Number(bid), ...qty, currency: cur}));
-    closeSheet(true); toast(`انحفظ المفرق ✓ ${fmt(c * p)} ${CURS[cur]}`); refreshBody(); });
+    const ins = await q(sb.from('retail_sales').insert({plant_id: S.plant, buyer_name: name, retail_buyer_id: Number(bid), ...qty, currency: cur}).select('id').single());
+    await retDone(ins, b, c * p, cur); });
 };
+async function retDone(ins, b, amt, cur){
+  let got = false;
+  if (b.dataset.c && amt > 0) { try { await rpc('collect_retail', {p_id: ins.id}); got = true; } catch (e) { toast('انحفظ، بس القبض ما انسجل: ' + errMsg(e), 1); } }
+  closeSheet(true);
+  toast(amt > 0 ? `انحفظ المفرق ✓ ${fmt(amt)} ${CURS[cur]}${got ? ' · مقبوض' : ' · جاهز للقبض'}` : 'انحفظ ✓ السعر مطلوب'); refreshBody();
+}
 
 async function busy(b, f){ const t = b.innerHTML; b.disabled = true; b.innerHTML = 'لحظة…';
   try { await f(); } catch (e) { toast(errMsg(e), 1); } finally { if (document.body.contains(b)) { b.disabled = false; b.innerHTML = t; } } }
@@ -535,7 +543,7 @@ VIEW.acc.loads = async () => {
   const rCash = priced.filter(r => !r.on_account), rAcc = priced.filter(r => r.on_account);
   if (rCash.length) {
     const rt = {}; rCash.forEach(r => rt[r.currency] = (rt[r.currency] || 0) + Number(r.total));
-    h += `<div class="sec"><span>مفرق (مقبوض نقدي)</span><small>${Object.entries(rt).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join(' · ')}</small></div>`;
+    h += `<div class="sec"><span>مفرق</span><small>${Object.entries(rt).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join(' · ')}${retLeft(rCash)}</small></div>`;
     h += rCash.map(retRow).join('');
   }
   if (rAcc.length) { const ra = {}; rAcc.forEach(r => ra[r.currency] = (ra[r.currency] || 0) + Number(r.total));
@@ -544,14 +552,37 @@ VIEW.acc.loads = async () => {
 };
 function retRow(r){
   const perKg = r.kg && !r.on_account; const noPrice = Number(r.total) === 0;
-  const q = perKg ? `${fmt(r.kg)} كغ` : r.kg ? `${fmt(r.kg)} كغ (${fmt(r.cylinders, 2)} جرة)` : `${fmt(r.cylinders, 2)} جرة`;
+  const q = perKg ? `${fmt(r.kg)} كغ` : r.kg ? `${fmt(r.kg)} كغ (${fmt(Math.round(Number(r.cylinders) * 100) / 100)} جرة)` : `${fmt(Math.round(Number(r.cylinders) * 100) / 100)} جرة`;
   const up = perKg ? `${fmt(Math.round(Number(r.total) / Number(r.kg) * 100) / 100)} للكيلو` : fmt(r.unit_price);
-  if (noPrice) return `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>${q} · ${r.sale_date}${r.note && r.note !== 'بانتظار السعر' ? ' · ' + esc(r.note) : ''}</small></div><div class="amt"><span class="pill o">بانتظار السعر</span>${isMgr() ? `<button class="btn s l" style="margin-top:4px" data-a="retPrice" data-id="${r.id}">حط السعر</button>` : ''}</div></div>`;
-  return `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>${r.on_account ? 'على الحساب · ' : ''}${q} × ${up} · ${r.sale_date}${r.note ? ' · ' + esc(r.note) : ''}</small></div><div class="amt">${fmt(r.total)}<small>${CUR[r.currency]}</small></div></div>`;
+  if (noPrice) return `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>${q} · ${r.sale_date}${r.note && r.note !== 'بانتظار السعر' ? ' · ' + esc(r.note) : ''}</small></div><div class="amt"><span class="pill o">السعر مطلوب</span>${isMgr() ? `<button class="btn s l" style="margin-top:4px" data-a="retPrice" data-id="${r.id}">حط السعر</button>` : ''}</div></div>`;
+  return `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>${r.on_account ? 'على الحساب · ' : ''}${q} × ${up} · ${r.sale_date}${r.note ? ' · ' + esc(r.note) : ''}</small></div><div class="amt">${fmt(r.total)}<small>${CUR[r.currency]}</small>${retPay(r)}</div></div>`;
 }
+// cash مفرق: collected or not (قبض المفرق، 15/12)
+const canCollect = () => ['qabban', 'accountant', 'manager'].includes(S.role);
+const rLeftOf = r => r.on_account ? 0 : Math.max(0, Math.round((Number(r.total) - Number(r.collected || 0)) * 100) / 100);
+function retLeft(list){ const lt = {}; list.forEach(r => { const v = rLeftOf(r); if (v > 0) lt[r.currency] = (lt[r.currency] || 0) + v; });
+  return Object.keys(lt).length ? ' · باقي ' + Object.entries(lt).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join(' + ') : ''; }
+function retPay(r){
+  if (r.on_account || Number(r.total) === 0) return '';
+  const left = rLeftOf(r);
+  if (left <= 0) return `<span class="pill g">مقبوض</span>`;
+  const btns = canCollect() ? `<span style="display:flex;gap:4px;margin-top:4px"><button class="btn s l" data-a="rcAll" data-id="${r.id}">قبضت الكل</button><button class="btn s l" data-a="rcPart" data-id="${r.id}">قبضت جزء</button></span>` : '';
+  return (Number(r.collected || 0) > 0 ? `<span class="pill o">قبض جزئي · باقي ${fmt(left)}</span>` : `<span class="pill b">جاهز للقبض</span>`) + btns;
+}
+const retGet = async id => (await q(sb.from('retail_sales').select('*').eq('id', id)))[0];
+A.rcAll = async b => { const r = await retGet(b.dataset.id); if (!r) return; const left = rLeftOf(r);
+  if (!await ask(`قبضت ${fmt(left)} ${CUR[r.currency]} من ${esc(r.buyer_name)}؟`, 'إي قبضت')) return;
+  await busy(b, async () => { await rpc('collect_retail', {p_id: r.id}); toast('انسجل ✓ مقبوض'); refreshBody(); }); };
+A.rcPart = async b => { const r = await retGet(b.dataset.id); if (!r) return;
+  sheet(head('قبضت جزء من ' + esc(r.buyer_name)) + `<p style="color:var(--mut)">المبلغ ${fmt(r.total)} ${CUR[r.currency]} · الباقي ${fmt(rLeftOf(r))}</p>
+    <label class="f"><span>كم قبضت؟</span><input class="i n" id="rcv" inputmode="decimal" data-dec="1"></label>
+    <button class="btn a w" data-a="rcPartSave" data-id="${r.id}">سجّل</button>`); };
+A.rcPartSave = async b => { const v = nval('rcv'); if (!v || isNaN(v) || v <= 0) return toast('اكتب المبلغ اللي قبضته', 1);
+  await busy(b, async () => { const r = await rpc('collect_retail', {p_id: Number(b.dataset.id), p_amount: v}); closeSheet(true);
+    const left = rLeftOf(r); toast(left > 0 ? `انسجل ✓ باقي ${fmt(left)}` : 'انسجل ✓ مقبوض بالكامل'); refreshBody(); }); };
 A.retPrice = async b => { const r = (await q(sb.from('retail_sales').select('*').eq('id', b.dataset.id)))[0]; if (!r) return;
   const kgc = r.kg ? Number(r.kg) / Number(r.cylinders) : 9.5;
-  sheet(head('سعر ' + esc(r.buyer_name)) + `<p style="color:var(--mut)">${r.kg ? fmt(r.kg) + ' كغ' : fmt(r.cylinders, 2) + ' جرة'} · ${r.sale_date}</p>
+  sheet(head('سعر ' + esc(r.buyer_name)) + `<p style="color:var(--mut)">${r.kg ? fmt(r.kg) + ' كغ' : fmt(Math.round(Number(r.cylinders) * 100) / 100) + ' جرة'} · ${r.sale_date}</p>
     <label class="f"><span>${r.kg ? 'سعر الكيلو' : 'سعر الجرة'}</span><input class="i n" id="rpp" inputmode="decimal" data-dec="1"></label>
     <div class="seg" id="rpc"><button class="on" data-a="segPick" data-v="SYP">ل.س</button><button data-a="segPick" data-v="TRY">ليرة تركية</button><button data-a="segPick" data-v="USD">دولار</button></div>
     <button class="btn a w" data-a="retPriceSave" data-id="${r.id}" data-kg="${r.kg ? kgc : ''}">حفظ</button>`); };
@@ -868,7 +899,7 @@ VIEW.acc.rep = async () => {
     h += dateNav() + `<div class="kpis"><div class="kpi"><span>حمولات</span><b>${r.loads}</b></div><div class="kpi"><span>كيلو</span><b>${fmt(r.kg)}</b></div>
       <div class="kpi"><span>جرات</span><b>${fmt(cyl)}</b></div><div class="kpi"><span>فواتير</span><b>${fmt(r.bills)}</b>${us(r.bills_usd)}</div>
       <div class="kpi"><span>شام كاش</span><b>${fmt(pbm.sham_cash || 0)}</b>${us(pbu.sham_cash)}</div><div class="kpi"><span>نقدي</span><b>${fmt(pbm.cash || 0)}</b>${us(pbu.cash)}</div>
-      ${Object.keys(rbc).length ? `<div class="kpi"><span>مفرق</span><b style="font-size:16px">${Object.entries(rbc).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join('<br>')}</b></div>` : ''}
+      ${Object.keys(rbc).length ? `<div class="kpi"><span>مفرق</span><b style="font-size:16px">${Object.entries(rbc).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join('<br>')}</b>${r.retail_waiting ? `<small>${r.retail_waiting} لسا ما انقبض</small>` : ''}</div>` : ''}
       <div class="kpi"><span>مصاريف</span><b>${fmt(r.expenses)}</b></div></div>`;
     if (r.not_approved > 0) h += `<div class="banner">${r.not_approved} حمولة لسا ما انوافق عليها</div>`;
     if (!dc) h += `<button class="btn a w" data-a="dayClose">✅ سكّر اليوم وابعت المطابقات</button>`;
@@ -925,6 +956,7 @@ function whBlock(r){ const w = r.wholesale;
 function rtBlock(r){ const rt = r.retail;
   return `<div class="sec"><span>المفرق</span></div><div class="card"><div class="kv"><span>عدد البيعات / الجرات</span><b>${rt.sales} / ${rt.cylinders}</b></div>
     ${Object.entries(rt.by_currency || {}).map(([c, v]) => `<div class="kv"><span>${CUR[c]}</span><b>${fmt(v)}</b></div>`).join('')}
+    ${Object.entries(rt.remaining_by_currency || {}).map(([c, v]) => `<div class="kv"><span>لسا ما انقبض (${CUR[c]})</span><b style="color:var(--r)">${fmt(v)}</b></div>`).join('')}
     <div class="kv"><span>يعادل بالسوري</span><b>${fmt(rt.syp_equivalent)}${rt.uses_temp_rate ? ' (سعر صرف مؤقت)' : ''}</b></div></div>`; }
 function moneyBlock(r){ const m = r.money_received; const cm = m.current_syp_by_method || {}; const cu = m.current_usd_by_method || {};
   return `<div class="sec"><span>المصاري اللي وصلت</span></div><div class="card"><div class="kv"><span>شام كاش</span><b>${fmt(cm.sham_cash || 0)}</b></div><div class="kv"><span>نقدي</span><b>${fmt(cm.cash || 0)}</b></div>

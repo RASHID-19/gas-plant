@@ -531,7 +531,8 @@ VIEW.acc.loads = async () => {
     <div class="kpi"><span>فواتير (ل.س)</span><b>${fmt(bills)}</b>${billsU ? `<small>+ ${fmt(billsU)} $</small>` : ''}</div><div class="kpi ${rem > 0 || remU > 0 ? 'r' : 'g'}"><span>باقي ما اندفع</span><b>${fmt(rem)}</b>${remU ? `<small>+ ${fmt(remU)} $</small>` : ''}</div></div>`;
   if (toApprove) h += `<div class="banner">${toApprove} حمولة بانتظار موافقتك</div>`;
   h += loads.length ? loads.map(aRow).join('') : '<div class="empty">ما في حمولات بهاليوم</div>';
-  const rCash = retail.filter(r => !r.on_account), rAcc = retail.filter(r => r.on_account);
+  const priced = retail.filter(r => Number(r.total) !== 0); // no-price rows sit in the card on top
+  const rCash = priced.filter(r => !r.on_account), rAcc = priced.filter(r => r.on_account);
   if (rCash.length) {
     const rt = {}; rCash.forEach(r => rt[r.currency] = (rt[r.currency] || 0) + Number(r.total));
     h += `<div class="sec"><span>مفرق (مقبوض نقدي)</span><small>${Object.entries(rt).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join(' · ')}</small></div>`;

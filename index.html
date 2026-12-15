@@ -844,7 +844,7 @@ VIEW.acc.rep = async () => {
       if (usd > 0) lines.push(`دولار قديم: ${fmt(usd)}$`);
       lines.push(`*الرصيد الحالي : ${mb(t.balance)} سوري*`, '*في حال عدم الرد سيتم تثبيت هذه المطابقة*');
       const txt = lines.join('\n\n');
-      h += `<div class="card"><div class="kv"><span><b>${esc(t.name)}</b> · ${t.loads} حمولة · ${fmt(t.kg)} كغ</span><b><span class="pill ${bt.c}">${bt.t}</span></b></div>
+      h += `<div class="card"><div class="kv"><span><b>${esc(t.name)}</b> · ${t.loads} حمولة · ${fmt(t.kg)} كغ</span><b class="amt"><span class="pill ${bt.c}">${bt.t}</span>${usd > 0 ? `<small>دولار قديم ${fmt(usd)} $</small>` : ''}</b></div>
         <details><summary style="cursor:pointer;color:var(--p);font-weight:700;padding:6px 0">نص المطابقة</summary><div class="pre" id="mt${i}">${esc(txt)}</div><div class="btns"><button class="btn l s" data-a="share" data-t="mt${i}">📤 انسخ</button></div></details></div>`;
     });
     if (!(r.traders || []).length) h += '<div class="empty">ما في حركة بهاليوم</div>';

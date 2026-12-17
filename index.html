@@ -158,16 +158,28 @@ const rpc = (fn, args) => q(sb.rpc(fn, args));
 function toast(m, err){ const t = document.createElement('div'); t.className = 'toast' + (err ? ' e' : ''); t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), err ? 4500 : 2600); }
 function balTxt(b, c){ b = Number(b || 0); if (Math.abs(b) < (c === 'USD' ? 0.005 : 0.5)) return {t: 'صافي', c: 'n'}; return b > 0 ? {t: 'لنا ' + fmt(b) + cTag(c), c: 'r'} : {t: 'لكم ' + fmt(-b) + cTag(c), c: 'g'}; }
 
-// number inputs: Arabic digits ok, commas while typing
+// number inputs: Arabic digits ok, thousands commas while typing.
+// Decimal: "." or the phone's decimal key ("," or "٫") both work (17/12). Integer-only fields have data-int.
 document.addEventListener('input', e => {
   const el = e.target;
   if (!el.classList || !el.classList.contains('n') || el.tagName !== 'INPUT') return;
-  let s = normDigits(el.value).replace(/[^\d.]/g, '');
-  const dec = el.dataset.dec === '1';
+  const dec = el.dataset.int !== '1';
+  let v = el.value;
+  if (!v) { el._cd = false; }
+  if (e.inputType === 'insertText' && /^[,٫،.]$/.test(e.data || '')) {
+    const p = el.selectionStart || v.length;
+    if (v[p - 1] === e.data || normDigits(v[p - 1]) === normDigits(e.data)) {
+      v = dec && !normDigits(v.slice(0, p - 1) + v.slice(p)).includes('.') ? v.slice(0, p - 1) + '.' + v.slice(p) : v.slice(0, p - 1) + v.slice(p);
+      el._cd = e.data !== '.';
+    }
+  }
+  let s = normDigits(v).replace(/[^\d.]/g, '');
   let [a, b] = s.split('.');
+  // a comma typed as thousands ("1,520"): 3 digits after it means it wasn't a decimal point
+  if (el._cd && b && b.length >= 3) { a = a + b; b = undefined; s = a; el._cd = false; }
   a = (a || '').replace(/^0+(?=\d)/, '');
   let out = a ? Number(a).toLocaleString('en-US') : '';
-  if (dec && s.includes('.')) out = (out || '0') + '.' + (b || '').slice(0, 2);
+  if (dec && b !== undefined && s.includes('.')) out = (out || '0') + '.' + (b || '').slice(0, 2);
   el.value = out;
 });
 const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
@@ -376,7 +388,7 @@ function qFull(l){
   sheet(head('الوزن المليان: ' + esc(l.trader_name)) + `<div class="card"><div class="kv"><span>الشوفير</span><b>${esc(l.driver_name || '–')}</b></div>
     <div class="kv"><span>الوزن الفاضي</span><b>${fmt(l.empty_weight)} كغ</b></div><div class="kv"><span>الجرات الفاضية</span><b>${l.empty_count}</b></div></div>
     <label class="f"><span>الوزن المليان (كغ)</span><input class="i n" id="fw" inputmode="decimal" data-dec="1" autocomplete="off"></label>
-    <label class="f"><span>عدد الجرات المليانة</span><input class="i n" id="fc" inputmode="numeric" value="${l.full_count || ''}" placeholder="0"></label>
+    <label class="f"><span>عدد الجرات المليانة</span><input class="i n" id="fc" inputmode="numeric" data-int="1" value="${l.full_count || ''}" placeholder="0"></label>
     ${photoField('fph', 'صورة القبان (مليان)')}
     <div id="fwHint"></div>
     <button class="btn a w" data-a="qFullSave" data-id="${l.id}">حفظ الوزن المليان</button>`);
@@ -404,7 +416,7 @@ function qCash(l){
     ${prior > 0 ? `<div class="kv"><span>عليه من قبل</span><b style="color:var(--r)">${fmt(prior)} ل.س</b></div>` : ''}
     <div class="kv"><span>المجموع المطلوب</span><b class="big">${fmt(l.cash_total_due)}</b></div></div>
     <div class="btns"><button class="btn g" data-a="qCollect" data-id="${l.id}" data-all="1">قبضت الكل</button><button class="btn l" data-a="qPart">قبضت مبلغ</button></div>
-    <div id="partBox" hidden><label class="f" style="margin-top:12px"><span>شقد قبضت؟ (ل.س)</span><input class="i n" id="cp" inputmode="numeric"></label>
+    <div id="partBox" hidden><label class="f" style="margin-top:12px"><span>شقد قبضت؟ (ل.س)</span><input class="i n" id="cp" inputmode="decimal"></label>
     <button class="btn a w" data-a="qCollect" data-id="${l.id}">سجّل المبلغ</button><p style="color:var(--mut);font-size:13px">الباقي بينكتب دين عليه وبيطلعلك بالحمولة الجاية.</p></div>`);
 }
 A.qPart = () => { $('#partBox').hidden = false; $('#cp').focus(); };
@@ -425,6 +437,15 @@ A.qNew = async () => {
     S.c.qt = tr; S.c.rb = rb; S.c.items = await itemList(); qNewForm('w');
   } catch (e) { setSheet(head('تسجيل جديد') + `<div class="card alert">${esc(errMsg(e))}</div>`); }
 };
+// الشوفير: قائمة شوفيرية التاجر، أو شوفير جديد، أو بلا شوفير (17/12)
+const drvOpts = (names, cur) => { const l = [...new Set([...(names || []), ...(cur ? [cur] : [])])];
+  return `<option value="">بلا شوفير</option>${l.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(n)}</option>`).join('')}<option value="__new">➕ إضافة شوفير جديد</option>`; };
+const drvPick = (id, names, cur) => `<label class="f"><span>الشوفير / تابع لـ</span><select class="i" id="${id}">${drvOpts(names, cur)}</select></label>
+    <label class="f" id="${id}nBox" hidden><span>اسم الشوفير الجديد</span><input class="i" id="${id}n"></label>`;
+const drvWire = id => $('#' + id).addEventListener('change', e => { $('#' + id + 'nBox').hidden = e.target.value !== '__new'; if (e.target.value === '__new') $('#' + id + 'n').focus(); });
+const drvVal = id => { const v = val(id); return v === '__new' ? (val(id + 'n') || '').trim() || null : v || null; };
+const drvNames = async tid => { try { return (await q(sb.from('drivers').select('name').eq('trader_id', tid).order('name'))).map(d => d.name); } catch (_) { return []; } };
+
 // بيع غرض (صمام وغيره، مو غاز)
 async function itemList(){ let l = []; try { l = (await q(sb.from('retail_sales').select('item').eq('plant_id', S.plant).not('item', 'is', null))).map(x => x.item); } catch (_) {}
   return [...new Set(['صمام', ...l])]; }
@@ -441,22 +462,23 @@ function qNewForm(kind){
     <div id="newTr" hidden class="card"><label class="f"><span>اسم التاجر الجديد</span><input class="i" id="ntn"></label>
       <div class="seg" id="ntk"><button class="on" data-a="segPick" data-v="cash">نقدي</button><button data-a="segPick" data-v="account">حساب مستمر</button></div>
       <small style="color:var(--mut)">المحاسب بيحدد سعره.</small></div>
-    <label class="f"><span>تابع لـ / الشوفير (إذا في)</span><input class="i" id="nd" list="ndl" autocomplete="off"><datalist id="ndl"></datalist></label>
-    <div class="kpis" style="margin:0"><label class="f"><span>جرات فاضية</span><input class="i n" id="nec" inputmode="numeric"></label>
-    <label class="f"><span>جرات مليانة</span><input class="i n" id="nfc" inputmode="numeric" placeholder="0"></label></div>
+    ${drvPick('nd', [], null)}
+    <div class="kpis" style="margin:0"><label class="f"><span>جرات فاضية</span><input class="i n" id="nec" inputmode="numeric" data-int="1"></label>
+    <label class="f"><span>جرات مليانة</span><input class="i n" id="nfc" inputmode="numeric" data-int="1" placeholder="0"></label></div>
     <label class="f"><span>الوزن الفاضي (كغ)</span><input class="i n" id="new" inputmode="decimal" data-dec="1"></label>
     ${photoField('nph', 'صورة القبان (فاضي)')}
     <button class="btn a w" data-a="qSaveW">حفظ</button>`);
+    drvWire('nd');
     $('#nt').addEventListener('change', async e => { const v = e.target.value; $('#newTr').hidden = v !== 'new';
-      $('#ndl').innerHTML = ''; if (v && v !== 'new') { try { const ds = await q(sb.from('drivers').select('name').eq('trader_id', v).order('name'));
-        $('#ndl').innerHTML = ds.map(d => `<option value="${esc(d.name)}">`).join(''); } catch (_) {} } });
+      $('#nd').innerHTML = drvOpts([], null); $('#ndnBox').hidden = true;
+      if (v && v !== 'new') { const ns = await drvNames(v); if ($('#nt').value === v) $('#nd').innerHTML = drvOpts(ns, null); } });
   } else {
     setSheet(head('تسجيل جديد') + seg + `
     <label class="f"><span>الشاري</span><select class="i" id="rb"><option value="walk" selected>زبون مفرق (بلا اسم)</option>${S.c.rb.filter(b => b.name !== WALK).length ? `<optgroup label="زباين المفرق">${S.c.rb.filter(b => b.name !== WALK).map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</optgroup>` : ''}${S.c.qt.filter(t => t.kind === 'account').length ? `<optgroup label="تجار الجملة">${S.c.qt.filter(t => t.kind === 'account').map(t => `<option value="t${t.id}">${esc(t.name)}</option>`).join('')}</optgroup>` : ''}<option value="new">➕ إضافة شخص آخر</option></select></label>
     <label class="f" id="rbnBox" hidden><span>اسم الشخص</span><input class="i" id="rbn"></label>
     <label class="f" id="rwnBox"><span>الاسم (إذا بدك، مو ضروري)</span><input class="i" id="rwn"></label>
     ${it ? itemPick('ri', S.c.items || ['صمام']) + `<p style="color:var(--mut);font-size:13px;margin:0">الغرض ما بينحسب من الغاز.</p>` : `<div class="seg" id="ru"><button class="on" data-a="rUnit" data-v="cyl">بالجرة</button><button data-a="rUnit" data-v="kg">بالكيلو</button></div>`}
-    <label class="f"><span id="rcl">${it ? 'العدد' : 'عدد الجرات'}</span><input class="i n" id="rc" inputmode="numeric"></label>
+    <label class="f"><span id="rcl">${it ? 'العدد' : 'عدد الجرات'}</span><input class="i n" id="rc" inputmode="decimal"></label>
     <label class="f"><span id="rpl">${it ? 'سعر الواحد' : 'سعر الجرة'}</span><input class="i n" id="rp" inputmode="decimal" data-dec="1"></label>
     <div class="seg" id="rcur"><button class="on" data-a="segPick" data-v="SYP">ل.س</button><button data-a="segPick" data-v="TRY">ليرة تركية</button><button data-a="segPick" data-v="USD">دولار</button></div>
     <div id="rTot"></div>
@@ -470,7 +492,7 @@ function qNewForm(kind){
 }
 A.rUnit = b => { A.segPick(b); const kg = b.dataset.v === 'kg'; const rc = $('#rc');
   $('#rcl').textContent = kg ? 'كم كيلو؟' : 'عدد الجرات'; $('#rpl').textContent = kg ? 'سعر الكيلو' : 'سعر الجرة';
-  rc.inputMode = kg ? 'decimal' : 'numeric'; if (kg) rc.dataset.dec = '1'; else delete rc.dataset.dec; rc.dispatchEvent(new Event('input')); };
+  rc.dispatchEvent(new Event('input')); };
 A.qKind = b => qNewForm(b.dataset.v);
 A.segPick = b => { b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
 const segVal = id => { const b = document.querySelector(`#${id} button.on`); return b ? b.dataset.v : null; };
@@ -478,13 +500,14 @@ A.qSaveW = async (b) => {
   let tid = val('nt'); const ec = nval('nec'), fc = nval('nfc'), ew = nval('new');
   if (!tid) return toast('اختار التاجر', 1);
   if (tid === 'new' && !val('ntn')) return toast('اكتب اسم التاجر الجديد', 1);
+  if (val('nd') === '__new' && !val('ndn')) return toast('اكتب اسم الشوفير الجديد، أو اختار بلا شوفير', 1);
   if (ec == null || isNaN(ec)) return toast('اكتب عدد الجرات الفاضية', 1);
   if (!ew || isNaN(ew)) return toast('اكتب الوزن الفاضي', 1);
   if (S.role === 'qabban' && !PICS.nph) return toast('صوّر القبان قبل الحفظ', 1);
   await busy(b, async () => {
     if (tid === 'new') { tid = await rpc('add_trader', {p_plant: S.plant, p_name: val('ntn'), p_kind: segVal('ntk')}); }
     const p = await uploadPic('nph', 'loads');
-    await rpc('create_load', {p_plant: S.plant, p_trader_id: Number(tid), p_driver_name: val('nd') || null, p_empty_count: ec,
+    await rpc('create_load', {p_plant: S.plant, p_trader_id: Number(tid), p_driver_name: drvVal('nd'), p_empty_count: ec,
       p_full_count: fc == null || isNaN(fc) ? 0 : fc, p_empty_weight: ew, p_empty_photo: p});
     closeSheet(true); toast('انحفظت ✓ بانتظار التعبئة'); S.c.tr = null; refreshBody(); });
 };
@@ -494,7 +517,7 @@ A.qSaveR = async (b) => {
   if (bid === 'new' && !val('rbn')) return toast('اكتب اسم الشخص', 1);
   if ($('#ri')) { if (!item) return toast('اكتب اسم الغرض', 1); if (!c || isNaN(c) || c <= 0) return toast('اكتب العدد', 1); if (!p || isNaN(p) || p <= 0) return toast('اكتب سعر الواحد', 1); }
   else if (byKg) { if (!c || isNaN(c) || c <= 0) return toast('اكتب كم كيلو', 1); }
-  else if (!c || isNaN(c) || c <= 0 || !Number.isInteger(c)) return toast('اكتب عدد الجرات', 1);
+  else if (!c || isNaN(c) || c <= 0) return toast('اكتب عدد الجرات', 1);
   if (p == null || isNaN(p)) return toast(byKg ? 'اكتب سعر الكيلو' : 'اكتب سعر الجرة', 1);
   await busy(b, async () => {
     let name; let qty = item ? {cylinders: c, unit_price: p, item} : {cylinders: c, unit_price: p};
@@ -542,7 +565,7 @@ VIEW.acc.loads = async () => {
   const toApprove = loads.filter(l => l.status === 'not_approved').length;
   let h = '';
   if (pend.length) h += `<div class="card warn"><b>تجار جدد بانتظار السعر</b>${pend.map(t => `<div class="kv" style="align-items:center"><span>${esc(t.name)} ${t.kind === 'cash' ? '(نقدي)' : '(حساب)'}</span>
-    <span style="display:flex;gap:6px"><input class="i n" style="width:110px;min-height:40px" id="pp${t.id}" inputmode="numeric" placeholder="السعر"><button class="btn s" data-a="setPrice" data-id="${t.id}">حفظ</button></span></div>`).join('')}</div>`;
+    <span style="display:flex;gap:6px"><input class="i n" style="width:110px;min-height:40px" id="pp${t.id}" inputmode="decimal" placeholder="السعر"><button class="btn s" data-a="setPrice" data-id="${t.id}">حفظ</button></span></div>`).join('')}</div>`;
   if (noPrice.length) h += `<div class="card warn"><b>مفرق بانتظار السعر</b>${noPrice.map(retRow).join('')}</div>`;
   h += dateNav();
   h += `<div class="kpis"><div class="kpi"><span>الحمولات</span><b>${loads.length}</b></div><div class="kpi"><span>كيلو طالع</span><b>${fmt(kg)}</b></div>
@@ -564,9 +587,37 @@ function retRow(r){
   const perKg = r.kg && !r.on_account; const noPrice = Number(r.total) === 0;
   const q = r.item ? `${esc(r.item)}: ${fmt(Number(r.cylinders))}` : perKg ? `${fmt(r.kg)} كغ` : r.kg ? `${fmt(r.kg)} كغ (${fmt(Math.round(Number(r.cylinders) * 100) / 100)} جرة)` : `${fmt(Math.round(Number(r.cylinders) * 100) / 100)} جرة`;
   const up = perKg ? `${fmt(Math.round(Number(r.total) / Number(r.kg) * 100) / 100)} للكيلو` : fmt(r.unit_price);
-  if (noPrice) return `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>${q} · ${r.sale_date}${r.note && r.note !== 'بانتظار السعر' ? ' · ' + esc(r.note) : ''}</small></div><div class="amt"><span class="pill o">السعر مطلوب</span>${isMgr() ? `<button class="btn s l" style="margin-top:4px" data-a="retPrice" data-id="${r.id}">حط السعر</button>` : ''}</div></div>`;
-  return `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>${r.on_account ? 'على الحساب · ' : ''}${q} × ${up} · ${r.sale_date}${r.note ? ' · ' + esc(r.note) : ''}</small></div><div class="amt">${fmt(r.total)}<small>${CUR[r.currency]}</small>${retPay(r)}</div></div>`;
+  if (noPrice) return `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>${q} · ${r.sale_date}${r.note && r.note !== 'بانتظار السعر' ? ' · ' + esc(r.note) : ''}</small>${retEdBtns(r)}</div><div class="amt"><span class="pill o">السعر مطلوب</span>${isMgr() ? `<button class="btn s l" style="margin-top:4px" data-a="retPrice" data-id="${r.id}">حط السعر</button>` : ''}</div></div>`;
+  return `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>${r.on_account ? 'على الحساب · ' : ''}${q} × ${up} · ${r.sale_date}${r.note ? ' · ' + esc(r.note) : ''}</small>${retEdBtns(r)}</div><div class="amt">${fmt(r.total)}<small>${CUR[r.currency]}</small>${retPay(r)}</div></div>`;
 }
+// تعديل / حذف المفرق: للمدير ورشيد (والذكاء الصناعي من القاعدة) (17/12)
+const canEditRet = () => S.role === 'manager' || S.role === 'ai_agent';
+const retEdBtns = r => canEditRet() ? `<span style="display:flex;gap:6px;margin-top:6px"><button class="btn s l" data-a="retEdit" data-id="${r.id}">✏️ تعديل</button><button class="btn s l" data-a="retDel" data-id="${r.id}">🗑 حذف</button></span>` : '';
+A.retEdit = async b => { const r = await retGet(b.dataset.id); if (!r) return toast('ما لقيته، يمكن انحذف', 1);
+  const kgc = r.kg ? Number(r.kg) / Number(r.cylinders) : 9.5; const byKg = !!r.kg && !r.item;
+  const qv = r.item ? Number(r.cylinders) : byKg ? Number(r.kg) : Math.round(Number(r.cylinders) * 10000) / 10000;
+  const pv = byKg ? Math.round(Number(r.unit_price) / kgc * 100) / 100 : Number(r.unit_price);
+  sheet(head('تعديل ' + (r.item ? esc(r.item) : 'مفرق')) + `<p style="color:var(--mut);font-size:13px">${esc(r.buyer_name)}${r.on_account ? ' · على الحساب' : ''}. التعديل بينسجل بسجل التعديلات.</p>
+    ${r.on_account ? '' : `<label class="f"><span>اسم الشاري</span><input class="i" id="reb" value="${esc(r.buyer_name)}"></label>`}
+    ${r.item ? `<label class="f"><span>الغرض</span><input class="i" id="rei" value="${esc(r.item)}"></label>` : ''}
+    <label class="f"><span>${r.item ? 'العدد' : byKg ? 'كم كيلو؟' : 'عدد الجرات'}</span><input class="i n" id="req" inputmode="decimal" value="${fmt(qv)}"></label>
+    <label class="f"><span>${r.item ? 'سعر الواحد' : byKg ? 'سعر الكيلو' : 'سعر الجرة'}</span><input class="i n" id="rep" inputmode="decimal" value="${Number(pv) ? fmt(pv) : ''}"></label>
+    ${r.on_account ? '' : `<div class="seg" id="rec">${['SYP', 'TRY', 'USD'].map(c => `<button class="${r.currency === c ? 'on' : ''}" data-a="segPick" data-v="${c}">${CUR[c]}</button>`).join('')}</div>`}
+    <label class="f"><span>التاريخ</span><input type="date" class="i" id="red" value="${r.sale_date}" max="${todayStr()}"></label>
+    <label class="f"><span>ملاحظة</span><input class="i" id="ren" value="${esc(r.note || '')}"></label>
+    <button class="btn a w" data-a="retEditSave" data-id="${r.id}" data-kgc="${kgc}" data-kg="${byKg ? 1 : ''}">حفظ التعديل</button>`); };
+A.retEditSave = async b => { const qv = nval('req'), pv = nval('rep'); const byKg = !!b.dataset.kg; const kgc = Number(b.dataset.kgc) || 9.5;
+  if (!qv || isNaN(qv) || qv <= 0) return toast('اكتب الكمية', 1); if (pv == null || isNaN(pv) || pv < 0) return toast('اكتب السعر', 1);
+  const u = {sale_date: val('red'), note: val('ren') || null};
+  if ($('#reb')) { if (!val('reb')) return toast('اكتب اسم الشاري', 1); u.buyer_name = val('reb'); }
+  if ($('#rei')) { if (!val('rei')) return toast('اكتب اسم الغرض', 1); u.item = val('rei'); }
+  if ($('#rec')) u.currency = segVal('rec');
+  if (byKg) { u.kg = Math.round(qv * 10) / 10; u.unit_price = Math.round(pv * kgc * 100) / 100; } else { u.cylinders = qv; u.unit_price = pv; }
+  await busy(b, async () => { await q(sb.from('retail_sales').update(u).eq('id', b.dataset.id)); closeSheet(true); toast('انحفظ التعديل ✓'); S.c.tr = null; refreshBody(); }); };
+A.retDel = async b => { const r = await retGet(b.dataset.id); if (!r) return toast('ما لقيته، يمكن انحذف', 1);
+  const got = !r.on_account && Number(r.collected) > 0 ? ` انقبض منه ${fmt(r.collected)} ${CURS[r.currency]}.` : '';
+  if (!await ask(`أكيد بدك تحذف ${r.item ? esc(r.item) : 'مفرق'} ${esc(r.buyer_name)} (${fmt(r.total)} ${CURS[r.currency]})؟${r.on_account ? ' بينشال من رصيده.' : ''}${got}`, 'احذف', 1)) return;
+  await busy(b, async () => { await q(sb.from('retail_sales').delete().eq('id', r.id)); toast('انحذف'); closeSheet(true); refreshBody(); }); };
 // cash مفرق: collected or not (قبض المفرق، 15/12)
 const canCollect = () => ['qabban', 'accountant', 'manager'].includes(S.role);
 const rLeftOf = r => r.on_account ? 0 : Math.max(0, Math.round((Number(r.total) - Number(r.collected || 0)) * 100) / 100);
@@ -649,7 +700,7 @@ function aLoadSheet(l){
   if (l.status === 'not_approved') {
     const raw = net / l.kg_per_cylinder * l.trader_price;
     h += `<div class="card" style="margin-top:10px"><div class="kv"><span>المبلغ (${curOf(l) === 'USD' ? fmt(raw, 4) + ' $' : fmt(raw, 0) + ' مدوّر'})</span><b id="bp">${fmt(rbc(raw, l.currency))}${cTag(l.currency)}</b></div>
-      <label class="f" style="margin-top:8px"><span>حسم (إذا في)</span><input class="i n" id="disc" inputmode="numeric" placeholder="0"></label></div>
+      <label class="f" style="margin-top:8px"><span>حسم (إذا في)</span><input class="i n" id="disc" inputmode="decimal" placeholder="0"></label></div>
       <button class="btn g w" data-a="approve" data-id="${l.id}">موافق ✓ وجهّز الفاتورة</button>`;
   } else if (l.approved_at && !l.bill_sent_at) {
     h += `<div class="sec"><span>نص الفاتورة لغروب ${esc(l.whatsapp_group || l.trader_name)}</span></div><div class="pre" id="btxt">${esc(billText(l))}</div>
@@ -678,21 +729,24 @@ A.sent = async b => { await busy(b, async () => { const t = $('#btxt'); await rp
 A.share = async b => { const t = document.getElementById(b.dataset.t).textContent;
   try { await navigator.clipboard.writeText(t); toast('انتسخ ✓ الصقه بالغروب'); }
   catch (_) { if (navigator.share) { try { await navigator.share({text: t}); } catch (__) {} } else toast('ما قدرت انسخ، حدد النص وانسخه بإيدك', 1); } };
-A.fixLoad = b => { const l = S.c.al[b.dataset.id];
+A.fixLoad = async b => { const l = S.c.al[b.dataset.id]; const dn = await drvNames(l.trader_id);
   sheet(head('تصحيح الحمولة') + `<p style="color:var(--mut);font-size:14px">التصحيح بينسجل بسجل التعديلات. إذا الفاتورة انبعتت لازم تبعت التصحيح للتاجر.</p>
-    <label class="f"><span>الشوفير</span><input class="i" id="xd" value="${esc(l.driver_name || '')}"></label>
-    <div class="kpis" style="margin:0"><label class="f"><span>جرات فاضية</span><input class="i n" id="xec" inputmode="numeric" value="${l.empty_count}"></label>
-    <label class="f"><span>جرات مليانة</span><input class="i n" id="xfc" inputmode="numeric" value="${l.full_count}"></label></div>
+    ${drvPick('xd', dn, l.driver_name || null)}
+    <div class="kpis" style="margin:0"><label class="f"><span>جرات فاضية</span><input class="i n" id="xec" inputmode="numeric" data-int="1" value="${l.empty_count}"></label>
+    <label class="f"><span>جرات مليانة</span><input class="i n" id="xfc" inputmode="numeric" data-int="1" value="${l.full_count}"></label></div>
     <label class="f"><span>الوزن الفاضي</span><input class="i n" id="xew" data-dec="1" inputmode="decimal" value="${fmt(l.empty_weight)}"></label>
     <label class="f"><span>الوزن المليان</span><input class="i n" id="xfw" data-dec="1" inputmode="decimal" value="${l.full_weight ? fmt(l.full_weight) : ''}"></label>
-    ${l.approved_at ? `<label class="f"><span>حسم</span><input class="i n" id="xdi" inputmode="numeric" value="${fmt(l.discount)}"></label>` : ''}
-    <button class="btn a w" data-a="fixSave" data-id="${l.id}">حفظ التصحيح</button>`); };
+    ${l.approved_at ? `<label class="f"><span>حسم</span><input class="i n" id="xdi" inputmode="decimal" value="${fmt(l.discount)}"></label>` : ''}
+    <button class="btn a w" data-a="fixSave" data-id="${l.id}">حفظ التصحيح</button>`); drvWire('xd'); };
 A.fixSave = async b => { const l = S.c.al[b.dataset.id];
-  const u = {driver_name: val('xd') || null, empty_count: nval('xec'), full_count: nval('xfc'), empty_weight: nval('xew')};
+  if (val('xd') === '__new' && !val('xdn')) return toast('اكتب اسم الشوفير الجديد', 1);
+  const u = {driver_name: drvVal('xd'), empty_count: nval('xec'), full_count: nval('xfc'), empty_weight: nval('xew')};
   const fw = nval('xfw'); if (fw != null) u.full_weight = fw; if ($('#xdi')) u.discount = nval('xdi') || 0;
   if ([u.empty_count, u.full_count, u.empty_weight].some(x => x == null || isNaN(x))) return toast('في رقم ناقص أو غلط', 1);
   if (u.full_weight != null && u.full_weight <= u.empty_weight) return toast('المليان لازم يكون أكبر من الفاضي', 1);
-  await busy(b, async () => { await q(sb.from('loads').update(u).eq('id', l.id)); closeSheet(true); toast('انحفظ التصحيح ✓'); refreshBody(); }); };
+  await busy(b, async () => {
+    if (val('xd') === '__new' && u.driver_name) { try { await q(sb.from('drivers').insert({plant_id: l.plant_id || S.plant, trader_id: l.trader_id, name: u.driver_name})); } catch (_) {} }
+    await q(sb.from('loads').update(u).eq('id', l.id)); closeSheet(true); toast('انحفظ التصحيح ✓'); refreshBody(); }); };
 A.delLoad = async b => { if (!await ask('أكيد بدك تحذف هالحمولة؟ إذا عليها دفعات بترجع الدفعات لرصيد التاجر.', 'احذف', 1)) return;
   await busy(b, async () => { await q(sb.from('loads').delete().eq('id', b.dataset.id)); closeSheet(true); toast('انحذفت'); refreshBody(); }); };
 A.pic = b => showPic(b.dataset.p, b.dataset.t);
@@ -896,7 +950,7 @@ VIEW.acc.exp = async () => {
 A.expNew = () => {
   sheet(head('مصروف جديد') + `<label class="f"><span>النوع</span><select class="i" id="et">${S.c.et.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}<option value="new">➕ إضافة شي جديد</option></select></label>
     <label class="f" id="etnB" hidden><span>اسم النوع الجديد</span><input class="i" id="etn"></label>
-    <label class="f"><span>المبلغ (ل.س)</span><input class="i n" id="ea" inputmode="numeric"></label>
+    <label class="f"><span>المبلغ (ل.س)</span><input class="i n" id="ea" inputmode="decimal"></label>
     <label class="f"><span>توضيح / ملاحظة</span><input class="i" id="en"></label>
     ${photoField('eph', 'صورة (اختياري)')}
     <button class="btn a w" data-a="expSave">حفظ</button>`);
@@ -1068,7 +1122,7 @@ A.gNew = () => {
   sheet(head('شحنة غاز جديدة') + `<label class="f"><span>من وين (المصدر)</span><select class="i" id="gs">${S.c.gs.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}<option value="new" ${S.c.gs.length ? '' : 'selected'}>➕ مصدر جديد</option></select></label>
     <label class="f" id="gsnB" ${S.c.gs.length ? 'hidden' : ''}><span>اسم المصدر</span><input class="i" id="gsn"></label>
     <label class="f"><span>التاريخ</span><input type="date" class="i" id="gd" value="${todayStr()}" max="${todayStr()}"></label>
-    <div class="kpis" style="margin:0"><label class="f"><span>عدد الصهاريج</span><input class="i n" id="gt" inputmode="numeric" value="1"></label>
+    <div class="kpis" style="margin:0"><label class="f"><span>عدد الصهاريج</span><input class="i n" id="gt" inputmode="numeric" data-int="1" value="1"></label>
     <label class="f"><span>الكيلو</span><input class="i n" id="gk" inputmode="decimal" data-dec="1"></label></div>
     <label class="f"><span>المبلغ الكلي</span><input class="i n" id="ga" inputmode="decimal" data-dec="1"></label>
     <div class="seg" id="gc"><button class="on" data-a="segPick" data-v="SYP">ل.س</button><button data-a="segPick" data-v="USD">دولار</button><button data-a="segPick" data-v="TRY">تركي</button></div>
@@ -1120,7 +1174,7 @@ A.empEdit = b => { const e = b.dataset.id ? S.c.emp.find(x => String(x.id) === b
   sheet(head(e ? esc(e.name) : 'موظف جديد') + `<label class="f"><span>الاسم</span><input class="i" id="mn" value="${esc(e ? e.name : '')}"></label>
     <label class="f"><span>الوظيفة</span><select class="i" id="mt">${S.c.jt.map(t => `<option value="${t.id}" ${e && e.title_id === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="new">➕ وظيفة جديدة</option></select></label>
     <label class="f" id="mtnB" hidden><span>اسم الوظيفة</span><input class="i" id="mtn"></label>
-    <label class="f"><span>الراتب بالشهر (ل.س)</span><input class="i n" id="ms" inputmode="numeric" value="${e ? fmt(e.monthly_salary) : ''}"></label>
+    <label class="f"><span>الراتب بالشهر (ل.س)</span><input class="i n" id="ms" inputmode="decimal" value="${e ? fmt(e.monthly_salary) : ''}"></label>
     ${e ? `<div class="sw"><span>شغّال</span><input type="checkbox" id="ma" ${e.active ? 'checked' : ''}></div>` : ''}
     <button class="btn a w" style="margin-top:10px" data-a="empSave" data-id="${e ? e.id : ''}">حفظ</button>`);
   $('#mt').addEventListener('change', ev => { $('#mtnB').hidden = ev.target.value !== 'new'; }); };

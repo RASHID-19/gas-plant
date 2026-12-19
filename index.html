@@ -588,6 +588,12 @@ VIEW.acc.loads = async () => {
     h += `<div class="sec"><span>مفرق على حساب تجار</span><small>${Object.entries(ra).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join(' · ')}</small></div>` + rAcc.map(retRow).join(''); }
   return h;
 };
+// سطر المفرق بالمطابقة: "مفرق: 20 كيلو × 170" أو "مفرق: 6.4 جرة × 1,520" (19/12)
+const CSUF = {SYP: '', USD: '$', TRY: ' تركي'};
+const mutRet = (x, ds) => { const kg = Number(x.kg || 0), tot = Number(x.total);
+  const qy = kg ? `${fmt(kg)} كيلو` : `${fmt(Math.round(Number(x.cylinders) * 100) / 100)} جرة`;
+  if (!tot) return `مفرق: ${qy} (السعر مطلوب)`;
+  return `مفرق: ${qy} × ${fmt(kg ? Math.round(tot / kg * 100) / 100 : Number(x.unit_price))}${ds}`; };
 function retRow(r){
   const perKg = r.kg && !r.on_account; const noPrice = Number(r.total) === 0;
   const q = r.item ? `${esc(r.item)}: ${fmt(Number(r.cylinders))}` : perKg ? `${fmt(r.kg)} كغ` : r.kg ? `${fmt(r.kg)} كغ (${fmt(Math.round(Number(r.cylinders) * 100) / 100)} جرة)` : `${fmt(Math.round(Number(r.cylinders) * 100) / 100)} جرة`;
@@ -984,7 +990,7 @@ VIEW.acc.rep = async () => {
     const cyl = Math.round(tkg / 9.5);
     const pbm = r.payments_by_method || {}, rbc = r.retail_by_currency || {}, pbu = r.payments_usd_by_method || {};
     const us = v => Number(v || 0) ? `<small>+ ${fmt(v)} $</small>` : '';
-    const dayTxt = `مجموع اليوم ${r.date}\nعدد الحمولات: ${r.loads}\nالكيلو: ${fmt(tkg)}\nالجرات: ${fmt(cyl)}`;
+    const dayTxt = `مجموع اليوم ${r.date}\nعدد الحمولات: ${r.loads}\nكيلو الحمولات: ${fmt(Number(r.kg))}\nكيلو المفرق: ${fmt(rkg)}\nالمجموع الكلي للكيلو: ${fmt(tkg)}\nالجرات: ${fmt(cyl)}`;
     h += dateNav() + `<div class="kpis"><div class="kpi"><span>حمولات</span><b>${r.loads}</b></div><div class="kpi"><span>كيلو طالع</span><b>${fmt(tkg)}</b>${rkg ? `<small>منها مفرق ${fmt(rkg)}</small>` : ''}</div>
       <div class="kpi"><span>جرات</span><b>${fmt(cyl)}</b></div><div class="kpi"><span>فواتير</span><b>${fmt(r.bills)}</b>${us(r.bills_usd)}</div>
       <div class="kpi"><span>شام كاش</span><b>${fmt(pbm.sham_cash || 0)}</b>${us(pbu.sham_cash)}</div><div class="kpi"><span>نقدي</span><b>${fmt(pbm.cash || 0)}</b>${us(pbu.cash)}</div>
@@ -1001,8 +1007,13 @@ VIEW.acc.rep = async () => {
       const prev = Number(t.balance) - Number(t.bills) + Number(t.paid_today); const tu = t.currency === 'USD'; const bt = balTxt(t.balance, t.currency); const ds = tu ? '$' : '';
       const tr = (S.c.tr || []).find(x => x.id === t.trader_id) || {}; const usd = Number(tr.old_usd_remaining || 0);
       const mb = v => { const x = balTxt(v, t.currency).t.replace(' $', ''); return x === 'صافي' ? '(0)صافي' : x; };
-      const lines = [`مطابقة ${t.name} ${r.date}`, `~الرصيد السابق: ${mb(prev)}${mb(prev) === '(0)صافي' ? '' : ds}~`, `فواتير اليوم: ${fmt(Number(t.bills) - Number(t.items_total || 0))}${ds}`];
+      const lines = [`مطابقة ${t.name} ${r.date}`, `~الرصيد السابق: ${mb(prev)}${mb(prev) === '(0)صافي' ? '' : ds}~`];
+      const rets = t.retail || [], paidR = t.retail_paid || [];
+      const lb = t.loads_bills != null ? Number(t.loads_bills) : Number(t.bills) - Number(t.items_total || 0);
+      if (lb || (!rets.length && !(t.items || []).length)) lines.push(`فواتير اليوم: ${fmt(lb)}${ds}`);
+      rets.forEach(x => lines.push(mutRet(x, ds)));
       (t.items || []).forEach(x => lines.push(`${x.item}: ${fmt(Number(x.qty))} × ${fmt(x.unit_price)}${ds}`));
+      paidR.forEach(x => lines.push((x.item ? `${x.item}: ${fmt(Number(x.cylinders))} × ${fmt(x.unit_price)}${CSUF[x.currency] || ''}` : mutRet(x, CSUF[x.currency] || '')) + ' (مدفوع)'));
       lines.push(`دفعات اليوم: ${fmt(t.paid_today)}${ds}`);
       if (usd > 0) lines.push(`دولار قديم: ${fmt(usd)}$`);
       lines.push(`*الرصيد الحالي : ${mb(t.balance)} ${tu ? 'دولار' : 'سوري'}*`, '*في حال عدم الرد سيتم تثبيت هذه المطابقة*');

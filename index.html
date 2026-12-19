@@ -155,6 +155,11 @@ function errMsg(e){
 }
 async function q(p){ const {data, error} = await p; if (error) throw error; return data; }
 const rpc = (fn, args) => q(sb.rpc(fn, args));
+// الكيلو الطالع = الحمولات + غاز المفرق (الأغراض متل الصمام ما بتنحسب)
+const dayKg = async (d, loads) => { const lk = loads.reduce((s, l) => s + Number(l.net_kg || 0), 0);
+  try { const r = await rpc('day_kg', {p_plant: S.plant, p_date: d}); return {total: Number(r.total_kg), retail: Number(r.retail_kg)}; }
+  catch (_) { return {total: lk, retail: 0}; } };
+const kgSub = k => k.retail ? `<small>منها مفرق ${fmt(k.retail)}</small>` : '';
 function toast(m, err){ const t = document.createElement('div'); t.className = 'toast' + (err ? ' e' : ''); t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), err ? 4500 : 2600); }
 function balTxt(b, c){ b = Number(b || 0); if (Math.abs(b) < (c === 'USD' ? 0.005 : 0.5)) return {t: 'صافي', c: 'n'}; return b > 0 ? {t: 'لنا ' + fmt(b) + cTag(c), c: 'r'} : {t: 'لكم ' + fmt(-b) + cTag(c), c: 'g'}; }
 
@@ -329,11 +334,11 @@ VIEW.qabban.loads = async () => {
     q(sb.from('plant_settings').select('qabban_can_record_cash').eq('plant_id', S.plant))]).then(r => { S.c.qcash = !!(r[3][0] || {}).qabban_can_record_cash; return r; });
   S.c.ql = {}; [...loads, ...old].forEach(l => S.c.ql[l.id] = l);
   const wait = [...old, ...loads.filter(l => l.status === 'waiting_fill')];
-  const kg = loads.reduce((s, l) => s + Number(l.net_kg || 0), 0);
+  const kg = await dayKg(d, loads);
   const rTot = {}; retail.forEach(r => rTot[r.currency] = (rTot[r.currency] || 0) + Number(r.total));
   const rLeft = retLeft(retail);
   let h = `<div class="kpis"><div class="kpi"><span>حمولات اليوم</span><b>${loads.length}</b></div><div class="kpi ${wait.length ? 'r' : ''}"><span>بانتظار التعبئة</span><b>${wait.length}</b></div>
-    <div class="kpi"><span>كيلو طالع</span><b>${fmt(kg)}</b></div><div class="kpi"><span>مفرق اليوم</span><b>${retail.length}</b></div></div>`;
+    <div class="kpi"><span>كيلو طالع</span><b>${fmt(kg.total)}</b>${kgSub(kg)}</div><div class="kpi"><span>مفرق اليوم</span><b>${retail.length}</b></div></div>`;
   if (old.length) h += `<div class="sec"><span>من أيام قبل، لسا ما انوزنت مليانة</span></div>` + old.map(qRow).join('');
   if (S.c.qcash) h += `<button class="btn w" data-a="qPay" style="margin-bottom:12px">💵 استلمت دفعة نقدي من تاجر</button>`;
   h += `<div class="sec"><span>حمولات اليوم (جملة)</span></div>`;
@@ -558,7 +563,7 @@ VIEW.acc.loads = async () => {
   const noPrice = await q(sb.from('retail_sales').select('*').eq('plant_id', S.plant).eq('total', 0).order('sold_at'));
   S.c.al = {}; loads.forEach(l => S.c.al[l.id] = l);
   const pend = trs.filter(t => t.pending_price && t.active);
-  const kg = loads.reduce((s, l) => s + Number(l.net_kg || 0), 0);
+  const kg = await dayKg(d, loads);
   const sumC = (c, f) => loads.filter(l => curOf(l) === c).reduce((s, l) => s + f(l), 0);
   const bills = sumC('SYP', l => Number(l.bill || 0)), billsU = sumC('USD', l => Number(l.bill || 0));
   const rem = sumC('SYP', l => Math.max(0, Number(l.remaining || 0))), remU = sumC('USD', l => Math.max(0, Number(l.remaining || 0)));
@@ -568,7 +573,7 @@ VIEW.acc.loads = async () => {
     <span style="display:flex;gap:6px"><input class="i n" style="width:110px;min-height:40px" id="pp${t.id}" inputmode="decimal" placeholder="السعر"><button class="btn s" data-a="setPrice" data-id="${t.id}">حفظ</button></span></div>`).join('')}</div>`;
   if (noPrice.length) h += `<div class="card warn"><b>مفرق بانتظار السعر</b>${noPrice.map(retRow).join('')}</div>`;
   h += dateNav();
-  h += `<div class="kpis"><div class="kpi"><span>الحمولات</span><b>${loads.length}</b></div><div class="kpi"><span>كيلو طالع</span><b>${fmt(kg)}</b></div>
+  h += `<div class="kpis"><div class="kpi"><span>الحمولات</span><b>${loads.length}</b></div><div class="kpi"><span>كيلو طالع</span><b>${fmt(kg.total)}</b>${kgSub(kg)}</div>
     <div class="kpi"><span>فواتير (ل.س)</span><b>${fmt(bills)}</b>${billsU ? `<small>+ ${fmt(billsU)} $</small>` : ''}</div><div class="kpi ${rem > 0 || remU > 0 ? 'r' : 'g'}"><span>باقي ما اندفع</span><b>${fmt(rem)}</b>${remU ? `<small>+ ${fmt(remU)} $</small>` : ''}</div></div>`;
   if (toApprove) h += `<div class="banner">${toApprove} حمولة بانتظار موافقتك</div>`;
   h += loads.length ? loads.map(aRow).join('') : '<div class="empty">ما في حمولات بهاليوم</div>';
@@ -975,11 +980,12 @@ VIEW.acc.rep = async () => {
     const [r, dcs] = await Promise.all([rpc('day_close', {p_plant: S.plant, p_date: S.date}),
       q(sb.from('day_closes').select('*').eq('plant_id', S.plant).eq('close_date', S.date)), traders()]);
     const dc = dcs[0];
-    const cyl = Math.round(Number(r.kg) / 9.5);
+    const tkg = Number(r.total_kg ?? r.kg), rkg = Number(r.retail_kg || 0);
+    const cyl = Math.round(tkg / 9.5);
     const pbm = r.payments_by_method || {}, rbc = r.retail_by_currency || {}, pbu = r.payments_usd_by_method || {};
     const us = v => Number(v || 0) ? `<small>+ ${fmt(v)} $</small>` : '';
-    const dayTxt = `مجموع اليوم ${r.date}\nعدد الحمولات: ${r.loads}\nالكيلو: ${fmt(r.kg)}\nالجرات: ${fmt(cyl)}`;
-    h += dateNav() + `<div class="kpis"><div class="kpi"><span>حمولات</span><b>${r.loads}</b></div><div class="kpi"><span>كيلو</span><b>${fmt(r.kg)}</b></div>
+    const dayTxt = `مجموع اليوم ${r.date}\nعدد الحمولات: ${r.loads}\nالكيلو: ${fmt(tkg)}\nالجرات: ${fmt(cyl)}`;
+    h += dateNav() + `<div class="kpis"><div class="kpi"><span>حمولات</span><b>${r.loads}</b></div><div class="kpi"><span>كيلو طالع</span><b>${fmt(tkg)}</b>${rkg ? `<small>منها مفرق ${fmt(rkg)}</small>` : ''}</div>
       <div class="kpi"><span>جرات</span><b>${fmt(cyl)}</b></div><div class="kpi"><span>فواتير</span><b>${fmt(r.bills)}</b>${us(r.bills_usd)}</div>
       <div class="kpi"><span>شام كاش</span><b>${fmt(pbm.sham_cash || 0)}</b>${us(pbu.sham_cash)}</div><div class="kpi"><span>نقدي</span><b>${fmt(pbm.cash || 0)}</b>${us(pbu.cash)}</div>
       ${Object.keys(rbc).length ? `<div class="kpi"><span>مفرق</span><b style="font-size:16px">${Object.entries(rbc).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join('<br>')}</b>${r.retail_waiting ? `<small>${r.retail_waiting} لسا ما انقبض</small>` : ''}</div>` : ''}
@@ -1039,7 +1045,8 @@ function whBlock(r){ const w = r.wholesale;
     ${w.usd && Number(w.usd.bills) ? `<div class="card"><div class="kv"><span>فواتير حسابات الدولار</span><b>${fmt(w.usd.bills)} $</b></div><div class="kv"><span>اندفع منها / باقي</span><b>${fmt(w.usd.paid)} $ / ${fmt(w.usd.remaining)} $</b></div>
       <div class="kv"><span>كل الجملة بالسوري</span><b>${fmt(w.syp_equivalent)}${w.uses_temp_rate ? ' (سعر صرف مؤقت)' : ''}</b></div></div>` : ''}`; }
 function rtBlock(r){ const rt = r.retail;
-  return `<div class="sec"><span>المفرق</span></div><div class="card"><div class="kv"><span>عدد البيعات / الجرات</span><b>${rt.sales} / ${rt.cylinders}</b></div>
+  return `<div class="sec"><span>المفرق</span></div><div class="card"><div class="kv"><span>عدد البيعات / الجرات</span><b>${rt.sales} / ${fmt(Number(rt.cylinders), 1)}</b></div>
+    ${rt.kg != null ? `<div class="kv"><span>كيلو المفرق</span><b>${fmt(rt.kg)}</b></div><div class="kv"><span>كل الكيلو الطالع (جملة + مفرق)</span><b>${fmt(Number(r.wholesale.kg) + Number(rt.kg))}</b></div>` : ''}
     ${Object.entries(rt.by_currency || {}).map(([c, v]) => `<div class="kv"><span>${CUR[c]}</span><b>${fmt(v)}</b></div>`).join('')}
     ${(rt.items || []).map(x => `<div class="kv"><span>${esc(x.item)} (${fmt(Number(x.qty))})</span><b>${fmt(x.total)} ${CURS[x.currency]}</b></div>`).join('')}
     ${Object.entries(rt.remaining_by_currency || {}).map(([c, v]) => `<div class="kv"><span>لسا ما انقبض (${CUR[c]})</span><b style="color:var(--r)">${fmt(v)}</b></div>`).join('')}

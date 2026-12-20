@@ -335,10 +335,11 @@ VIEW.qabban.loads = async () => {
   S.c.ql = {}; [...loads, ...old].forEach(l => S.c.ql[l.id] = l);
   const wait = [...old, ...loads.filter(l => l.status === 'waiting_fill')];
   const kg = await dayKg(d, loads);
+  let acc = []; try { acc = await rpc('qabban_retail_on_account_list', {p_plant: S.plant, p_date: d}); } catch (_) {}
   const rTot = {}; retail.forEach(r => rTot[r.currency] = (rTot[r.currency] || 0) + Number(r.total));
   const rLeft = retLeft(retail);
   let h = `<div class="kpis"><div class="kpi"><span>حمولات اليوم</span><b>${loads.length}</b></div><div class="kpi ${wait.length ? 'r' : ''}"><span>بانتظار التعبئة</span><b>${wait.length}</b></div>
-    <div class="kpi"><span>كيلو طالع</span><b>${fmt(kg.total)}</b>${kgSub(kg)}</div><div class="kpi"><span>مفرق اليوم</span><b>${retail.length}</b></div></div>`;
+    <div class="kpi"><span>كيلو طالع</span><b>${fmt(kg.total)}</b>${kgSub(kg)}</div><div class="kpi"><span>مفرق اليوم</span><b>${retail.length + acc.length}</b></div></div>`;
   if (old.length) h += `<div class="sec"><span>من أيام قبل، لسا ما انوزنت مليانة</span></div>` + old.map(qRow).join('');
   if (S.c.qcash) h += `<button class="btn w" data-a="qPay" style="margin-bottom:12px">💵 استلمت دفعة نقدي من تاجر</button>`;
   h += `<div class="sec"><span>حمولات اليوم (جملة)</span></div>`;
@@ -347,6 +348,7 @@ VIEW.qabban.loads = async () => {
     h += `<div class="sec"><span>مفرق اليوم</span><small>${Object.entries(rTot).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join(' · ')}${rLeft}</small></div>`;
     h += retail.map(retRow).join('');
   }
+  if (acc.length) h += `<div class="sec"><span>مفرق على حساب تجار الجملة</span></div>` + acc.map(r => `<div class="row"><div class="rb"><b>${esc(r.buyer_name)}</b><small>على الحساب · ${r.item ? esc(r.item) + ': ' + fmt(Number(r.cylinders)) : r.kg ? fmt(r.kg) + ' كغ' : fmt(Math.round(Number(r.cylinders) * 100) / 100) + ' جرة'} · ${hm(r.sold_at)}</small></div><span class="pill n">على الحساب</span></div>`).join('');
   return h;
 };
 function qRow(l){
@@ -482,14 +484,17 @@ function qNewForm(kind){
     <label class="f"><span>الشاري</span><select class="i" id="rb"><option value="walk" selected>زبون مفرق (بلا اسم)</option>${S.c.rb.filter(b => b.name !== WALK).length ? `<optgroup label="زباين المفرق">${S.c.rb.filter(b => b.name !== WALK).map(b => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</optgroup>` : ''}${S.c.qt.filter(t => t.kind === 'account').length ? `<optgroup label="تجار الجملة">${S.c.qt.filter(t => t.kind === 'account').map(t => `<option value="t${t.id}">${esc(t.name)}</option>`).join('')}</optgroup>` : ''}<option value="new">➕ إضافة شخص آخر</option></select></label>
     <label class="f" id="rbnBox" hidden><span>اسم الشخص</span><input class="i" id="rbn"></label>
     <label class="f" id="rwnBox"><span>الاسم (إذا بدك، مو ضروري)</span><input class="i" id="rwn"></label>
+    ${it ? '' : `<div class="seg" id="rpay" hidden><button class="on" data-a="rPay" data-v="acc">على حسابه</button><button data-a="rPay" data-v="cash">دفع هلق</button></div>
+    <p id="raNote" hidden style="color:var(--mut);font-size:13px;margin:0">بينحسب بسعره العادي على رصيده، وبينكتب بمطابقته.</p>`}
     ${it ? itemPick('ri', S.c.items || ['صمام']) + `<p style="color:var(--mut);font-size:13px;margin:0">الغرض ما بينحسب من الغاز.</p>` : `<div class="seg" id="ru"><button class="on" data-a="rUnit" data-v="cyl">بالجرة</button><button data-a="rUnit" data-v="kg">بالكيلو</button></div>`}
     <label class="f"><span id="rcl">${it ? 'العدد' : 'عدد الجرات'}</span><input class="i n" id="rc" inputmode="decimal"></label>
-    <label class="f"><span id="rpl">${it ? 'سعر الواحد' : 'سعر الجرة'}</span><input class="i n" id="rp" inputmode="decimal" data-dec="1"></label>
+    <div id="rpBox"><label class="f"><span id="rpl">${it ? 'سعر الواحد' : 'سعر الجرة'}</span><input class="i n" id="rp" inputmode="decimal" data-dec="1"></label>
     <div class="seg" id="rcur"><button class="on" data-a="segPick" data-v="SYP">ل.س</button><button data-a="segPick" data-v="TRY">ليرة تركية</button><button data-a="segPick" data-v="USD">دولار</button></div>
     <div id="rTot"></div>
     <button class="btn a w" data-a="qSaveR" data-c="1">حفظ وقبضت</button>
-    <button class="btn w" data-a="qSaveR" style="margin-top:8px">حفظ، لسا ما قبضت</button>`);
-    $('#rb').addEventListener('change', e => { $('#rbnBox').hidden = e.target.value !== 'new'; $('#rwnBox').hidden = e.target.value !== 'walk'; });
+    <button class="btn w" data-a="qSaveR" style="margin-top:8px">حفظ، لسا ما قبضت</button></div>
+    ${it ? '' : `<button class="btn a w" id="raBtn" data-a="qSaveRA" hidden>حفظ على حسابه</button>`}`);
+    $('#rb').addEventListener('change', e => { $('#rbnBox').hidden = e.target.value !== 'new'; $('#rwnBox').hidden = e.target.value !== 'walk'; rSync(); });
     if (it) itemWire('ri');
     const upd = () => { const c = nval('rc'), p = nval('rp'); $('#rTot').innerHTML = c && p ? `<div class="card">المجموع: <b>${fmt(c * p)}</b> ${CUR[segVal('rcur')]}</div>` : ''; };
     $('#rc').addEventListener('input', upd); $('#rp').addEventListener('input', upd); $('#rcur').addEventListener('click', () => setTimeout(upd));
@@ -499,6 +504,15 @@ A.rUnit = b => { A.segPick(b); const kg = b.dataset.v === 'kg'; const rc = $('#r
   $('#rcl').textContent = kg ? 'كم كيلو؟' : 'عدد الجرات'; $('#rpl').textContent = kg ? 'سعر الكيلو' : 'سعر الجرة';
   rc.dispatchEvent(new Event('input')); };
 A.qKind = b => qNewForm(b.dataset.v);
+// مفرق لتاجر جملة: على حسابه (بسعره العادي، بلا سعر ظاهر) أو دفع هلق (20/12)
+function rSync(){ const rp = $('#rpay'); if (!rp) return; const isT = (val('rb') || '')[0] === 't'; rp.hidden = !isT;
+  const acc = isT && segVal('rpay') === 'acc'; $('#rpBox').hidden = acc; $('#raBtn').hidden = !acc; $('#raNote').hidden = !acc; }
+A.rPay = b => { A.segPick(b); rSync(); };
+A.qSaveRA = async b => { const tid = Number((val('rb') || '').slice(1)); const c = nval('rc'); const byKg = segVal('ru') === 'kg';
+  if (!tid) return toast('اختار التاجر', 1); if (!c || isNaN(c) || c <= 0) return toast(byKg ? 'اكتب كم كيلو' : 'اكتب عدد الجرات', 1);
+  const t = S.c.qt.find(x => x.id === tid) || {};
+  await busy(b, async () => { await rpc('qabban_retail_on_account', {p_trader: tid, p_cylinders: byKg ? null : c, p_kg: byKg ? c : null});
+    closeSheet(true); toast(`انحفظ ✓ على حساب ${t.name || ''}`); S.c.tr = null; refreshBody(); }); };
 A.segPick = b => { b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
 const segVal = id => { const b = document.querySelector(`#${id} button.on`); return b ? b.dataset.v : null; };
 A.qSaveW = async (b) => {

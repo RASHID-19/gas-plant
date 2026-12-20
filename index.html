@@ -1004,7 +1004,11 @@ VIEW.acc.rep = async () => {
     const cyl = Math.round(tkg / 9.5);
     const pbm = r.payments_by_method || {}, rbc = r.retail_by_currency || {}, pbu = r.payments_usd_by_method || {};
     const us = v => Number(v || 0) ? `<small>+ ${fmt(v)} $</small>` : '';
-    const dayTxt = `مجموع اليوم ${r.date}\nعدد الحمولات: ${r.loads}\nكيلو الحمولات: ${fmt(Number(r.kg))}\nكيلو المفرق: ${fmt(rkg)}\nالمجموع الكلي للكيلو: ${fmt(tkg)}\nالجرات: ${fmt(cyl)}`;
+    // شكل رشيد 20/12: المجموع، الجرات، عدد الحمل، وسطر لكل تاجر (كيلو حمولاته - جراتها) من الأكبر، والمفرق آخر شي
+    const c1 = v => fmt(Math.round(v / 9.5 * 10) / 10);
+    const dayTxt = [`مجموع اليوم ${fmt(Math.round(tkg))} كيلو`, `${fmt(cyl)} جره`, `${r.loads} حمل${rkg ? ' + مفرق' : ''}`,
+      ...(r.traders || []).filter(t => Number(t.kg) > 0).sort((x, y) => Number(y.kg) - Number(x.kg)).map(t => `${t.name}: ${fmt(Number(t.kg))} كيلو - ${c1(Number(t.kg))} جره`),
+      ...(rkg ? [`مفرق: ${fmt(rkg)} كيلو - ${c1(rkg)} جره`] : [])].join('\n\n');
     h += dateNav() + `<div class="kpis"><div class="kpi"><span>حمولات</span><b>${r.loads}</b></div><div class="kpi"><span>كيلو طالع</span><b>${fmt(tkg)}</b>${rkg ? `<small>منها مفرق ${fmt(rkg)}</small>` : ''}</div>
       <div class="kpi"><span>جرات</span><b>${fmt(cyl)}</b></div><div class="kpi"><span>فواتير</span><b>${fmt(r.bills)}</b>${us(r.bills_usd)}</div>
       <div class="kpi"><span>شام كاش</span><b>${fmt(pbm.sham_cash || 0)}</b>${us(pbu.sham_cash)}</div><div class="kpi"><span>نقدي</span><b>${fmt(pbm.cash || 0)}</b>${us(pbu.cash)}</div>

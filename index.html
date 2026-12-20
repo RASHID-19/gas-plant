@@ -436,7 +436,7 @@ A.qCollect = async (b) => {
   if (!amt || isNaN(amt) || amt <= 0) return toast('اكتب شقد قبضت', 1);
   if (!b.dataset.all && !await ask(`قبضت ${fmt(amt)} ${PCUR[cur]} من ${esc(l.trader_name)}؟`, 'إي قبضت')) return;
   await busy(b, async () => { const r = await rpc('collect_cash', {p_load: l.id, p_amount: amt, p_currency: cur});
-    closeSheet(true); toast(Number(r.still_owed) > 0 ? `انسجل ✓ باقي عليه ${fmt(r.still_owed)}` : 'انسجل ✓ مقبوض بالكامل'); refreshBody(); });
+    closeSheet(true); toast(r.rate_pending ? 'انسجل ✓ بانتظار سعر الصرف من المحاسب' : Number(r.still_owed) > 0 ? `انسجل ✓ باقي عليه ${fmt(r.still_owed)}` : 'انسجل ✓ مقبوض بالكامل'); refreshBody(); });
 };
 
 // new load (جملة / مفرق)
@@ -579,6 +579,7 @@ VIEW.acc.loads = async () => {
     q(sb.from('retail_sales').select('*').eq('plant_id', S.plant).eq('sale_date', d).order('sold_at')),
     traders(true)]);
   const noPrice = await q(sb.from('retail_sales').select('*').eq('plant_id', S.plant).eq('total', 0).order('sold_at'));
+  let noRate = []; try { noRate = await q(sb.from('payments').select('*').eq('plant_id', S.plant).eq('rate_pending', true).order('paid_at')); } catch (_) {}
   S.c.al = {}; loads.forEach(l => S.c.al[l.id] = l);
   const pend = trs.filter(t => t.pending_price && t.active);
   const kg = await dayKg(d, loads);
@@ -590,6 +591,7 @@ VIEW.acc.loads = async () => {
   if (pend.length) h += `<div class="card warn"><b>تجار جدد بانتظار السعر</b>${pend.map(t => `<div class="kv" style="align-items:center"><span>${esc(t.name)} ${t.kind === 'cash' ? '(نقدي)' : '(حساب)'}</span>
     <span style="display:flex;gap:6px"><input class="i n" style="width:110px;min-height:40px" id="pp${t.id}" inputmode="decimal" placeholder="السعر"><button class="btn s" data-a="setPrice" data-id="${t.id}">حفظ</button></span></div>`).join('')}</div>`;
   if (noPrice.length) h += `<div class="card warn"><b>مفرق بانتظار السعر</b>${noPrice.map(retRow).join('')}</div>`;
+  if (noRate.length) h += `<div class="card warn"><b>دفعات بانتظار سعر الصرف</b>${noRate.map(payRow).join('')}</div>`;
   h += dateNav();
   h += `<div class="kpis"><div class="kpi"><span>الحمولات</span><b>${loads.length}</b></div><div class="kpi"><span>كيلو طالع</span><b>${fmt(kg.total)}</b>${kgSub(kg)}</div>
     <div class="kpi"><span>فواتير (ل.س)</span><b>${fmt(bills)}</b>${billsU ? `<small>+ ${fmt(billsU)} $</small>` : ''}</div><div class="kpi ${rem > 0 || remU > 0 ? 'r' : 'g'}"><span>باقي ما اندفع</span><b>${fmt(rem)}</b>${remU ? `<small>+ ${fmt(remU)} $</small>` : ''}</div></div>`;
@@ -907,9 +909,31 @@ A.trEditSave = async b => { const t = S.c.trCur; const p = nval('tep');
   await busy(b, async () => { await q(sb.from('traders').update(u).eq('id', t.id)); toast('انحفظ ✓'); const trs = await traders(true); S.c.trCur = trs.find(x => x.id === t.id); trSheet(); refreshBody(); }); };
 
 // ---------- الدفعات ----------
+// آخر سعر صرف انحط على دفعة بهالعملة (لتعبئة الخانة)
+const lastRate = async cur => { try { const r = await q(sb.from('payments').select('rate_used').eq('plant_id', S.plant).eq('currency', cur).eq('rate_pending', false).not('rate_used', 'is', null).order('id', {ascending: false}).limit(1)); return r[0] ? Number(r[0].rate_used) : null; } catch (_) { return null; } };
+const rateLbl = cur => `سعر الصرف (كم ليرة سوري لـ 1 ${cur === 'TRY' ? 'ليرة تركية' : 'دولار'})`;
+A.payRate = async b => { await traders(); const p = (await q(sb.from('payments').select('*').eq('id', b.dataset.id)))[0]; if (!p) return toast('ما لقيتها', 1);
+  const t = (S.c.tr || []).find(x => x.id === p.trader_id) || {}; const oldOk = t.old_usd_debt != null && p.currency !== 'TRY';
+  const rc = p.currency === 'SYP' ? 'USD' : p.currency; const lr = (await dayRate(rc, p.pay_date)) || await lastRate(rc);
+  sheet(head('سعر الصرف لدفعة') + `<div class="card"><div class="kv"><span>${esc(t.name || '')}</span><b>${fmt(p.amount)} ${PCUR[p.currency]}</b></div><div class="kv"><span>التاريخ</span><b>${p.pay_date}</b></div></div>
+    ${oldOk ? `<div class="seg" id="pra"><button class="on" data-a="payRateAcc" data-v="current">عن الحساب الحالي</button><button data-a="payRateAcc" data-v="old_usd">عن الدولار القديم</button></div>` : ''}
+    <label class="f" id="prrBox"><span>${rateLbl(rc)}</span><input class="i n" id="prr" inputmode="decimal" data-dec="1" value="${lr ? fmt(lr) : ''}"></label>
+    <div id="prrP"></div>
+    <button class="btn a w" data-a="payRateSave" data-id="${p.id}">حفظ</button>`);
+  const upd = () => { const r = nval('prr'); const acc = segVal('pra') || 'current';
+    $('#prrBox').hidden = acc === 'old_usd' && p.currency === 'USD';
+    const v = !r ? null : acc === 'old_usd' ? (p.currency === 'USD' ? p.amount : Math.round(p.amount / r * 100) / 100) : curOf(t) === 'USD' ? Math.round((p.currency === 'SYP' ? p.amount / r : p.amount) * 100) / 100 : Math.round(p.amount * r);
+    $('#prrP').innerHTML = acc === 'old_usd' && p.currency === 'USD' ? `<div class="card">بينخصم ${fmt(p.amount)} $ من الدولار القديم، بلا سعر.</div>` : v != null ? `<div class="card">بينحسب على حسابه: <b>${fmt(v)} ${acc === 'old_usd' || curOf(t) === 'USD' ? '$' : 'ل.س'}</b></div>` : ''; };
+  $('#prr').addEventListener('input', upd); S.c.prUpd = upd; upd(); };
+A.payRateAcc = b => { A.segPick(b); S.c.prUpd && S.c.prUpd(); };
+A.payRateSave = async b => { const acc = segVal('pra') || 'current'; const noRate = !$('#prrBox') || $('#prrBox').hidden; const r = noRate ? null : nval('prr');
+  if (!noRate && (!r || isNaN(r) || r <= 0)) return toast('اكتب سعر الصرف', 1);
+  await busy(b, async () => { await rpc('set_payment_rate', {p_payment: Number(b.dataset.id), p_rate: r, p_account: acc}); closeSheet(true); S.c.tr = null; toast('انحسبت الدفعة ✓'); refreshBody(); }); };
 const METH = {sham_cash: 'شام كاش', cash: 'نقدي', other: 'غير'};
 function payRow(p){
   const usd = p.account === 'old_usd';
+  if (p.rate_pending) return `<div class="row"><div class="rb"><b>${esc(trName(p.trader_id) || '')}</b><small>${METH[p.method]} · ${p.pay_date} ${hm(p.paid_at)}${p.note ? ' · ' + esc(p.note) : ''}</small></div>
+    <div class="amt">${fmt(p.amount)}<small>${PCUR[p.currency] || ''}</small><span class="pill o">بانتظار سعر الصرف</span>${S.role !== 'qabban' ? `<button class="btn s l" style="margin-top:4px" data-a="payRate" data-id="${p.id}">حط السعر</button>` : ''}</div></div>`;
   return `<div class="row"><div class="rb"><b>${esc(trName(p.trader_id) || '')}</b><small>${METH[p.method]}${usd ? ' · حساب الدولار القديم' : ''} · ${p.pay_date} ${hm(p.paid_at)}${p.note ? ' · ' + esc(p.note) : ''}</small></div>
     <div class="amt">${fmt(p.amount)}<small>${PCUR[p.currency] || 'ل.س'}${usd && p.currency === 'SYP' ? ` = ${fmt(p.usd_value)} $${p.rate_is_temp ? ' (سعر مؤقت)' : ''}` : ''}${!usd && p.rate_used && p.acct_value != null ? ` = ${fmt(p.acct_value)} ${curOf((S.c.tr || []).find(t => t.id === p.trader_id)) === 'USD' ? '$' : 'ل.س'}${p.rate_is_temp ? ' (سعر مؤقت)' : ''}` : ''}</small></div>
     ${p.receipt_photo ? `<button class="ib" style="background:#e4eef4;color:var(--p)" data-a="pic" data-p="${esc(p.receipt_photo)}" data-t="الإشعار">📷</button>` : ''}</div>`;
@@ -930,6 +954,7 @@ A.payNew = async b => {
     <div id="accBox" hidden><div class="seg" id="pa"><button class="on" data-a="payAcc" data-v="current">الحساب الحالي</button><button data-a="payAcc" data-v="old_usd">الدولار القديم</button></div>
       <div class="seg" id="pc" hidden><button class="on" data-a="segPick" data-v="USD">دفع دولار</button><button data-a="segPick" data-v="SYP">دفع سوري (بسعر اليوم)</button></div></div>
     <div id="curBox"><div class="seg" id="pcc"><button class="on" data-a="payCur" data-v="SYP">دفع سوري</button><button data-a="payCur" data-v="USD">دفع دولار $</button><button data-a="payCur" data-v="TRY">دفع تركي</button></div><small id="pccN" style="color:var(--mut)"></small></div>
+    <div id="prtBox" hidden><label class="f"><span id="prtL">سعر الصرف</span><input class="i n" id="prt" inputmode="decimal" data-dec="1"></label><small style="color:var(--mut)">إذا تركته فاضي، الدفعة بتنحفظ "بانتظار سعر الصرف" وبتحطه بعدين.</small></div>
     <label class="f"><span>المبلغ</span><input class="i n" id="pv" inputmode="decimal" data-dec="1"></label>
     <label class="f"><span>تاريخ الدفع</span><input type="date" class="i" id="pdt" value="${S.date && S.date <= todayStr() ? S.date : todayStr()}" max="${todayStr()}"></label>
     <label class="f"><span>رقم الإشعار (شام كاش، اختياري)</span><input class="i" id="pr" dir="ltr"></label>
@@ -940,11 +965,19 @@ A.payNew = async b => {
     const bt = balTxt(t.balance, t.currency); $('#ptInfo').innerHTML = `<div class="card"><div class="kv"><span>رصيده</span><b><span class="pill ${bt.c}">${bt.t}</span></b></div>${t.old_usd_remaining != null ? `<div class="kv"><span>دولار قديم</span><b>${fmt(t.old_usd_remaining)} $</b></div>` : ''}</div>`;
     $('#accBox').hidden = t.old_usd_debt == null; S.c.payT = t;
     const b0 = $(`#pcc button[data-v="${curOf(t)}"]`); if (b0) A.payCur(b0); };
-  $('#pt').addEventListener('change', upd); upd();
+  $('#pt').addEventListener('change', upd); $('#pc').addEventListener('click', () => setTimeout(payRateSync)); $('#pdt').addEventListener('change', payRateSync); upd();
 };
-A.payAcc = b => { A.segPick(b); $('#pc').hidden = b.dataset.v !== 'old_usd'; $('#curBox').hidden = b.dataset.v === 'old_usd'; };
+A.payAcc = b => { A.segPick(b); $('#pc').hidden = b.dataset.v !== 'old_usd'; $('#curBox').hidden = b.dataset.v === 'old_usd'; payRateSync(); };
 A.payCur = b => { A.segPick(b); const t = S.c.payT; const n = $('#pccN'); if (!n) return;
-  n.textContent = t && b.dataset.v !== curOf(t) ? `حسابه ${curOf(t) === 'USD' ? 'بالدولار' : 'بالسوري'}، الدفعة بتنحسب عليه بسعر صرف يوم الدفع` : ''; };
+  n.textContent = t && b.dataset.v !== curOf(t) ? `حسابه ${curOf(t) === 'USD' ? 'بالدولار' : 'بالسوري'}، الدفعة بتنحسب عليه بسعر الصرف` : ''; payRateSync(); };
+// خانة سعر الصرف بالدفعة: بس إذا العملة غير عملة الحساب، وبتتعبّى بآخر سعر انحط (20/12)
+async function payRateSync(){ const box = $('#prtBox'); if (!box) return; const t = S.c.payT;
+  const acc = $('#accBox').hidden ? 'current' : segVal('pa'); const cur = acc === 'old_usd' ? segVal('pc') : (segVal('pcc') || 'SYP');
+  const need = !!t && (acc === 'old_usd' ? cur === 'SYP' : cur !== curOf(t)); box.hidden = !need; if (!need) return;
+  const rc = cur === 'SYP' ? 'USD' : cur; $('#prtL').textContent = rateLbl(rc);
+  const k = rc + (val('pdt') || ''); if (box.dataset.rc !== k) { box.dataset.rc = k; const lr = (await dayRate(rc, val('pdt') || todayStr())) || await lastRate(rc); $('#prt').value = lr ? fmt(lr) : ''; } }
+// سعر الصرف المحطوط لهاليوم بصفحة سعر الصرف (إذا في)
+const dayRate = async (cur, d) => { try { const r = (await q(sb.from('exchange_rates').select('usd_syp,try_syp').eq('plant_id', S.plant).eq('rate_date', d)))[0]; return r ? Number(cur === 'TRY' ? r.try_syp : r.usd_syp) || null : null; } catch (_) { return null; } };
 A.paySave = async b => {
   const tid = val('pt'), amt = nval('pv'); if (!tid) return toast('اختار التاجر', 1); if (!amt || isNaN(amt) || amt <= 0) return toast('اكتب المبلغ', 1);
   const acc = $('#accBox').hidden ? 'current' : segVal('pa'); const cur = acc === 'old_usd' ? segVal('pc') : (segVal('pcc') || 'SYP'); const m = segVal('pm');
@@ -952,9 +985,10 @@ A.paySave = async b => {
   if (!await ask(`تسجيل ${fmt(amt)} ${PCUR[cur]} ${METH[m]} من ${esc(name)}${acc === 'old_usd' ? ' على حساب الدولار القديم' : ''}؟`, 'سجّل')) return;
   await busy(b, async () => {
     const ph = await uploadPic('pph', 'payments');
-    const pr = await rpc('record_payment', {p_trader: Number(tid), p_amount: amt, p_method: m, p_account: acc, p_currency: cur, p_receipt_photo: ph, p_note: val('pn') || null, p_external_ref: val('pr') || null, p_date: val('pdt') || null});
+    const rt = $('#prtBox').hidden ? null : (nval('prt') || null);
+    const pr = await rpc('record_payment', {p_trader: Number(tid), p_amount: amt, p_method: m, p_account: acc, p_currency: cur, p_receipt_photo: ph, p_note: val('pn') || null, p_external_ref: val('pr') || null, p_date: val('pdt') || null, p_rate: rt});
     S.c.tr = null; const t = (await traders(true)).find(x => String(x.id) === tid);
-    const conv = pr && acc === 'current' && pr.rate_used && pr.acct_value != null ? `<div class="kv"><span>انحسبت على حسابه</span><b>${fmt(pr.acct_value)} ${curOf(t) === 'USD' ? '$' : 'ل.س'}${pr.rate_is_temp ? ' (سعر مؤقت)' : ''}</b></div>` : '';
+    const conv = pr && pr.rate_pending ? `<div class="kv"><span>على حسابه</span><b><span class="pill o">بانتظار سعر الصرف</span></b></div>` : pr && acc === 'current' && pr.rate_used && pr.acct_value != null ? `<div class="kv"><span>انحسبت على حسابه</span><b>${fmt(pr.acct_value)} ${curOf(t) === 'USD' ? '$' : 'ل.س'}${pr.rate_is_temp ? ' (سعر مؤقت)' : ''}</b></div>` : '';
     const txt = `دفعة ${m === 'cash' ? 'نقدي' : 'شام كاش'} ${fmt(amt)}${cur === 'USD' ? '$' : cur === 'TRY' ? ' تركي' : ''}`;
     setSheet(head('انسجلت الدفعة ✓') + `<p>نص للغروب${t && t.whatsapp_group ? ' (' + esc(t.whatsapp_group) + ')' : ''}:</p><div class="pre" id="ptx">${esc(txt)}</div>
       <div class="card">${conv}<div class="kv"><span>رصيده هلق</span><b>${t ? balTxt(t.balance, t.currency).t : ''}</b></div></div>

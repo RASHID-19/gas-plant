@@ -135,6 +135,7 @@ function fmt(n, d){ if (n === null || n === undefined || n === '') return '–';
 const roundBill = v => Math.round(Math.round(v) / 100) * 100;   // same rule as the database (since 9/12)
 const rbc = (v, c) => c === 'USD' ? Math.round(v * 100) / 100 : roundBill(v);   // $ bills: to the cent
 const curOf = x => (x && x.currency === 'USD') ? 'USD' : 'SYP';
+const PCUR = {SYP: 'ل.س', USD: '$', TRY: 'تركي'};
 const cTag = c => c === 'USD' ? ' $' : '';
 const WALK = 'زبون مفرق';
 const CUR = {SYP: 'ل.س', TRY: 'ليرة تركية', USD: 'دولار'};
@@ -362,17 +363,19 @@ const A = {};
 A.qPay = async () => {
   const trs = await q(sb.from('qabban_traders').select('*').eq('plant_id', S.plant).eq('active', true).order('name'));
   sheet(head('دفعة نقدي') + `<label class="f"><span>التاجر</span><select class="i" id="qpt"><option value="">اختار…</option>${trs.map(t => `<option value="${t.id}">${esc(t.name)}${t.kind === 'cash' ? ' (نقدي)' : ''}</option>`).join('')}</select></label>
-    <label class="f"><span>المبلغ (ليرة سوري)</span><input class="i n" id="qpv" inputmode="decimal" data-dec="1"></label>
+    <label class="f"><span>المبلغ</span><input class="i n" id="qpv" inputmode="decimal" data-dec="1"></label>
+    <div class="seg" id="qpc"><button class="on" data-a="segPick" data-v="SYP">ل.س</button><button data-a="segPick" data-v="TRY">ليرة تركية</button><button data-a="segPick" data-v="USD">دولار</button></div>
     <label class="f"><span>ملاحظة (اختياري)</span><input class="i" id="qpn"></label>
     <button class="btn a w" data-a="qPaySave">حفظ</button>`);
 };
 A.qPaySave = async b => {
   const tid = val('qpt'), amt = nval('qpv'); if (!tid) return toast('اختار التاجر', 1); if (!amt || isNaN(amt) || amt <= 0) return toast('اكتب المبلغ', 1);
   const name = $('#qpt').selectedOptions[0].textContent;
-  if (!await ask(`استلمت ${fmt(amt)} ل.س نقدي من ${esc(name)}؟`, 'سجّل')) return;
+  const cur = segVal('qpc') || 'SYP';
+  if (!await ask(`استلمت ${fmt(amt)} ${PCUR[cur]} نقدي من ${esc(name)}؟`, 'سجّل')) return;
   await busy(b, async () => {
-    await rpc('record_payment', {p_trader: Number(tid), p_amount: amt, p_method: 'cash', p_account: 'current', p_currency: 'SYP', p_note: val('qpn') || 'استلام نقدي على القبان'});
-    closeSheet(); toast(`انسجلت ✓ ${fmt(amt)} من ${name}`); refreshBody();
+    await rpc('record_payment', {p_trader: Number(tid), p_amount: amt, p_method: 'cash', p_account: 'current', p_currency: cur, p_note: val('qpn') || 'استلام نقدي على القبان'});
+    closeSheet(); toast(`انسجلت ✓ ${fmt(amt)} ${PCUR[cur]} من ${name}`); refreshBody();
   });
 };
 A.qLoad = (b) => { const l = S.c.ql[b.dataset.id]; if (!l) return;
@@ -423,15 +426,16 @@ function qCash(l){
     ${prior > 0 ? `<div class="kv"><span>عليه من قبل</span><b style="color:var(--r)">${fmt(prior)} ل.س</b></div>` : ''}
     <div class="kv"><span>المجموع المطلوب</span><b class="big">${fmt(l.cash_total_due)}</b></div></div>
     <div class="btns"><button class="btn g" data-a="qCollect" data-id="${l.id}" data-all="1">قبضت الكل</button><button class="btn l" data-a="qPart">قبضت مبلغ</button></div>
-    <div id="partBox" hidden><label class="f" style="margin-top:12px"><span>شقد قبضت؟ (ل.س)</span><input class="i n" id="cp" inputmode="decimal"></label>
+    <div id="partBox" hidden><label class="f" style="margin-top:12px"><span>شقد قبضت؟</span><input class="i n" id="cp" inputmode="decimal"></label>
+    <div class="seg" id="cpc"><button class="on" data-a="segPick" data-v="SYP">ل.س</button><button data-a="segPick" data-v="TRY">ليرة تركية</button><button data-a="segPick" data-v="USD">دولار</button></div><small style="color:var(--mut)">الدولار والتركي بينحسبوا بالسوري بسعر صرف اليوم.</small>
     <button class="btn a w" data-a="qCollect" data-id="${l.id}">سجّل المبلغ</button><p style="color:var(--mut);font-size:13px">الباقي بينكتب دين عليه وبيطلعلك بالحمولة الجاية.</p></div>`);
 }
 A.qPart = () => { $('#partBox').hidden = false; $('#cp').focus(); };
 A.qCollect = async (b) => {
-  const l = S.c.ql[b.dataset.id]; const amt = b.dataset.all ? Number(l.cash_total_due) : nval('cp');
+  const l = S.c.ql[b.dataset.id]; const amt = b.dataset.all ? Number(l.cash_total_due) : nval('cp'); const cur = b.dataset.all ? 'SYP' : (segVal('cpc') || 'SYP');
   if (!amt || isNaN(amt) || amt <= 0) return toast('اكتب شقد قبضت', 1);
-  if (!b.dataset.all && !await ask(`قبضت ${fmt(amt)} ل.س من ${esc(l.trader_name)}؟`, 'إي قبضت')) return;
-  await busy(b, async () => { const r = await rpc('collect_cash', {p_load: l.id, p_amount: amt});
+  if (!b.dataset.all && !await ask(`قبضت ${fmt(amt)} ${PCUR[cur]} من ${esc(l.trader_name)}؟`, 'إي قبضت')) return;
+  await busy(b, async () => { const r = await rpc('collect_cash', {p_load: l.id, p_amount: amt, p_currency: cur});
     closeSheet(true); toast(Number(r.still_owed) > 0 ? `انسجل ✓ باقي عليه ${fmt(r.still_owed)}` : 'انسجل ✓ مقبوض بالكامل'); refreshBody(); });
 };
 
@@ -907,14 +911,14 @@ const METH = {sham_cash: 'شام كاش', cash: 'نقدي', other: 'غير'};
 function payRow(p){
   const usd = p.account === 'old_usd';
   return `<div class="row"><div class="rb"><b>${esc(trName(p.trader_id) || '')}</b><small>${METH[p.method]}${usd ? ' · حساب الدولار القديم' : ''} · ${p.pay_date} ${hm(p.paid_at)}${p.note ? ' · ' + esc(p.note) : ''}</small></div>
-    <div class="amt">${fmt(p.amount)}<small>${p.currency === 'USD' ? '$' : 'ل.س'}${usd && p.currency === 'SYP' ? ` = ${fmt(p.usd_value)} $${p.rate_is_temp ? ' (سعر مؤقت)' : ''}` : ''}${!usd && p.rate_used && p.acct_value != null ? ` = ${fmt(p.acct_value)} ${p.currency === 'USD' ? 'ل.س' : '$'}${p.rate_is_temp ? ' (سعر مؤقت)' : ''}` : ''}</small></div>
+    <div class="amt">${fmt(p.amount)}<small>${PCUR[p.currency] || 'ل.س'}${usd && p.currency === 'SYP' ? ` = ${fmt(p.usd_value)} $${p.rate_is_temp ? ' (سعر مؤقت)' : ''}` : ''}${!usd && p.rate_used && p.acct_value != null ? ` = ${fmt(p.acct_value)} ${curOf((S.c.tr || []).find(t => t.id === p.trader_id)) === 'USD' ? '$' : 'ل.س'}${p.rate_is_temp ? ' (سعر مؤقت)' : ''}` : ''}</small></div>
     ${p.receipt_photo ? `<button class="ib" style="background:#e4eef4;color:var(--p)" data-a="pic" data-p="${esc(p.receipt_photo)}" data-t="الإشعار">📷</button>` : ''}</div>`;
 }
 VIEW.acc.money = async () => {
   const d = S.date; await traders();
   const pays = await q(sb.from('payments').select('*').eq('plant_id', S.plant).eq('pay_date', d).order('paid_at', {ascending: false}));
   const by = (m, c) => pays.filter(p => p.method === m && p.account === 'current' && (p.currency || 'SYP') === (c || 'SYP')).reduce((s, p) => s + Number(p.amount), 0);
-  const ub = (m) => by(m, 'USD') ? `<small>+ ${fmt(by(m, 'USD'))} $</small>` : '';
+  const ub = (m) => (by(m, 'USD') ? `<small>+ ${fmt(by(m, 'USD'))} $</small>` : '') + (by(m, 'TRY') ? `<small>+ ${fmt(by(m, 'TRY'))} تركي</small>` : '');
   return dateNav() + `<div class="kpis"><div class="kpi"><span>شام كاش</span><b>${fmt(by('sham_cash'))}</b>${ub('sham_cash')}</div><div class="kpi"><span>نقدي</span><b>${fmt(by('cash'))}</b>${ub('cash')}</div></div>
     <button class="btn a w" data-a="payNew" style="margin-bottom:12px">➕ سجّل دفعة</button>` + (pays.map(payRow).join('') || '<div class="empty">ما في دفعات بهاليوم</div>');
 };
@@ -925,7 +929,7 @@ A.payNew = async b => {
     <div class="seg" id="pm"><button class="on" data-a="segPick" data-v="sham_cash">شام كاش</button><button data-a="segPick" data-v="cash">نقدي</button></div>
     <div id="accBox" hidden><div class="seg" id="pa"><button class="on" data-a="payAcc" data-v="current">الحساب الحالي</button><button data-a="payAcc" data-v="old_usd">الدولار القديم</button></div>
       <div class="seg" id="pc" hidden><button class="on" data-a="segPick" data-v="USD">دفع دولار</button><button data-a="segPick" data-v="SYP">دفع سوري (بسعر اليوم)</button></div></div>
-    <div id="curBox"><div class="seg" id="pcc"><button class="on" data-a="payCur" data-v="SYP">دفع سوري</button><button data-a="payCur" data-v="USD">دفع دولار $</button></div><small id="pccN" style="color:var(--mut)"></small></div>
+    <div id="curBox"><div class="seg" id="pcc"><button class="on" data-a="payCur" data-v="SYP">دفع سوري</button><button data-a="payCur" data-v="USD">دفع دولار $</button><button data-a="payCur" data-v="TRY">دفع تركي</button></div><small id="pccN" style="color:var(--mut)"></small></div>
     <label class="f"><span>المبلغ</span><input class="i n" id="pv" inputmode="decimal" data-dec="1"></label>
     <label class="f"><span>تاريخ الدفع</span><input type="date" class="i" id="pdt" value="${S.date && S.date <= todayStr() ? S.date : todayStr()}" max="${todayStr()}"></label>
     <label class="f"><span>رقم الإشعار (شام كاش، اختياري)</span><input class="i" id="pr" dir="ltr"></label>
@@ -945,13 +949,13 @@ A.paySave = async b => {
   const tid = val('pt'), amt = nval('pv'); if (!tid) return toast('اختار التاجر', 1); if (!amt || isNaN(amt) || amt <= 0) return toast('اكتب المبلغ', 1);
   const acc = $('#accBox').hidden ? 'current' : segVal('pa'); const cur = acc === 'old_usd' ? segVal('pc') : (segVal('pcc') || 'SYP'); const m = segVal('pm');
   const name = trName(Number(tid));
-  if (!await ask(`تسجيل ${fmt(amt)} ${cur === 'USD' ? '$' : 'ل.س'} ${METH[m]} من ${esc(name)}${acc === 'old_usd' ? ' على حساب الدولار القديم' : ''}؟`, 'سجّل')) return;
+  if (!await ask(`تسجيل ${fmt(amt)} ${PCUR[cur]} ${METH[m]} من ${esc(name)}${acc === 'old_usd' ? ' على حساب الدولار القديم' : ''}؟`, 'سجّل')) return;
   await busy(b, async () => {
     const ph = await uploadPic('pph', 'payments');
     const pr = await rpc('record_payment', {p_trader: Number(tid), p_amount: amt, p_method: m, p_account: acc, p_currency: cur, p_receipt_photo: ph, p_note: val('pn') || null, p_external_ref: val('pr') || null, p_date: val('pdt') || null});
     S.c.tr = null; const t = (await traders(true)).find(x => String(x.id) === tid);
-    const conv = pr && acc === 'current' && pr.rate_used && pr.acct_value != null ? `<div class="kv"><span>انحسبت على حسابه</span><b>${fmt(pr.acct_value)} ${cur === 'USD' ? 'ل.س' : '$'}${pr.rate_is_temp ? ' (سعر مؤقت)' : ''}</b></div>` : '';
-    const txt = `دفعة ${m === 'cash' ? 'نقدي' : 'شام كاش'} ${fmt(amt)}${cur === 'USD' ? '$' : ''}`;
+    const conv = pr && acc === 'current' && pr.rate_used && pr.acct_value != null ? `<div class="kv"><span>انحسبت على حسابه</span><b>${fmt(pr.acct_value)} ${curOf(t) === 'USD' ? '$' : 'ل.س'}${pr.rate_is_temp ? ' (سعر مؤقت)' : ''}</b></div>` : '';
+    const txt = `دفعة ${m === 'cash' ? 'نقدي' : 'شام كاش'} ${fmt(amt)}${cur === 'USD' ? '$' : cur === 'TRY' ? ' تركي' : ''}`;
     setSheet(head('انسجلت الدفعة ✓') + `<p>نص للغروب${t && t.whatsapp_group ? ' (' + esc(t.whatsapp_group) + ')' : ''}:</p><div class="pre" id="ptx">${esc(txt)}</div>
       <div class="card">${conv}<div class="kv"><span>رصيده هلق</span><b>${t ? balTxt(t.balance, t.currency).t : ''}</b></div></div>
       <div class="btns"><button class="btn" data-a="share" data-t="ptx">📤 انسخ</button><button class="btn l" data-a="close">تمام</button></div>`);
@@ -1002,8 +1006,8 @@ VIEW.acc.rep = async () => {
     const dc = dcs[0];
     const tkg = Number(r.total_kg ?? r.kg), rkg = Number(r.retail_kg || 0);
     const cyl = Math.round(tkg / 9.5);
-    const pbm = r.payments_by_method || {}, rbc = r.retail_by_currency || {}, pbu = r.payments_usd_by_method || {};
-    const us = v => Number(v || 0) ? `<small>+ ${fmt(v)} $</small>` : '';
+    const pbm = r.payments_by_method || {}, rbc = r.retail_by_currency || {}, pbu = r.payments_usd_by_method || {}, pbt = r.payments_try_by_method || {};
+    const us = v => Number(v || 0) ? `<small>+ ${fmt(v)} $</small>` : ''; const ts = v => Number(v || 0) ? `<small>+ ${fmt(v)} تركي</small>` : '';
     // شكل رشيد 20/12: المجموع، الجرات، عدد الحمل، وسطر لكل تاجر (كيلو حمولاته - جراتها) من الأكبر، والمفرق آخر شي
     const c1 = v => fmt(Math.round(v / 9.5 * 10) / 10);
     const dayTxt = [`مجموع اليوم ${fmt(Math.round(tkg))} كيلو`, `${fmt(cyl)} جره`, `${r.loads} حمل${rkg ? ' + مفرق' : ''}`,
@@ -1011,7 +1015,7 @@ VIEW.acc.rep = async () => {
       ...(rkg ? [`مفرق: ${fmt(rkg)} كيلو - ${c1(rkg)} جره`] : [])].join('\n\n');
     h += dateNav() + `<div class="kpis"><div class="kpi"><span>حمولات</span><b>${r.loads}</b></div><div class="kpi"><span>كيلو طالع</span><b>${fmt(tkg)}</b>${rkg ? `<small>منها مفرق ${fmt(rkg)}</small>` : ''}</div>
       <div class="kpi"><span>جرات</span><b>${fmt(cyl)}</b></div><div class="kpi"><span>فواتير</span><b>${fmt(r.bills)}</b>${us(r.bills_usd)}</div>
-      <div class="kpi"><span>شام كاش</span><b>${fmt(pbm.sham_cash || 0)}</b>${us(pbu.sham_cash)}</div><div class="kpi"><span>نقدي</span><b>${fmt(pbm.cash || 0)}</b>${us(pbu.cash)}</div>
+      <div class="kpi"><span>شام كاش</span><b>${fmt(pbm.sham_cash || 0)}</b>${us(pbu.sham_cash)}${ts(pbt.sham_cash)}</div><div class="kpi"><span>نقدي</span><b>${fmt(pbm.cash || 0)}</b>${us(pbu.cash)}${ts(pbt.cash)}</div>
       ${Object.keys(rbc).length ? `<div class="kpi"><span>مفرق</span><b style="font-size:16px">${Object.entries(rbc).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join('<br>')}</b>${r.retail_waiting ? `<small>${r.retail_waiting} لسا ما انقبض</small>` : ''}</div>` : ''}
       <div class="kpi"><span>مصاريف</span><b>${fmt(r.expenses)}</b></div></div>`;
     if (r.not_approved > 0) h += `<div class="banner">${r.not_approved} حمولة لسا ما انوافق عليها</div>`;
@@ -1080,9 +1084,9 @@ function rtBlock(r){ const rt = r.retail;
     ${(rt.items || []).map(x => `<div class="kv"><span>${esc(x.item)} (${fmt(Number(x.qty))})</span><b>${fmt(x.total)} ${CURS[x.currency]}</b></div>`).join('')}
     ${Object.entries(rt.remaining_by_currency || {}).map(([c, v]) => `<div class="kv"><span>لسا ما انقبض (${CUR[c]})</span><b style="color:var(--r)">${fmt(v)}</b></div>`).join('')}
     <div class="kv"><span>يعادل بالسوري</span><b>${fmt(rt.syp_equivalent)}${rt.uses_temp_rate ? ' (سعر صرف مؤقت)' : ''}</b></div></div>`; }
-function moneyBlock(r){ const m = r.money_received; const cm = m.current_syp_by_method || {}; const cu = m.current_usd_by_method || {};
+function moneyBlock(r){ const m = r.money_received; const cm = m.current_syp_by_method || {}; const cu = m.current_usd_by_method || {}; const ct = m.current_try_by_method || {};
   return `<div class="sec"><span>المصاري اللي وصلت</span></div><div class="card"><div class="kv"><span>شام كاش</span><b>${fmt(cm.sham_cash || 0)}</b></div><div class="kv"><span>نقدي</span><b>${fmt(cm.cash || 0)}</b></div>
-    ${cm.other ? `<div class="kv"><span>غير</span><b>${fmt(cm.other)}</b></div>` : ''}${Object.entries(cu).map(([k, v]) => `<div class="kv"><span>${METH[k] || k} (دولار)</span><b>${fmt(v)} $</b></div>`).join('')}<div class="kv"><span>من الدولار القديم</span><b>${fmt(m.old_usd_cleared)} $</b></div></div>`;
+    ${cm.other ? `<div class="kv"><span>غير</span><b>${fmt(cm.other)}</b></div>` : ''}${Object.entries(cu).map(([k, v]) => `<div class="kv"><span>${METH[k] || k} (دولار)</span><b>${fmt(v)} $</b></div>`).join('')}${Object.entries(ct).map(([k, v]) => `<div class="kv"><span>${METH[k] || k} (تركي)</span><b>${fmt(v)} تركي</b></div>`).join('')}<div class="kv"><span>من الدولار القديم</span><b>${fmt(m.old_usd_cleared)} $</b></div></div>`;
 }
 
 // ---------- PDF (print) ----------

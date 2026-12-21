@@ -211,7 +211,29 @@ document.addEventListener('change', async e => {
   const blob = await compress(el.files[0]); PICS[el.id] = blob;
   const b = document.getElementById(el.id + '_b'); b.classList.add('ok');
   b.innerHTML = `<img src="${URL.createObjectURL(blob)}" alt=""><span>الصورة جاهزة ✓ (${fmt(blob.size / 1024, 0)} KB)</span>`;
+  if (SCALE[el.id]) scaleRead(el.id, blob);
 });
+// صورة الميزان: الذكاء الصناعي بيقرأ الوزن وبيعبّي الخانة، والمستخدم بيتأكد قبل الحفظ (21/12)
+const SCALE = {nph: 'new', fph: 'fw'};
+async function scaleRead(pid, blob){
+  const inp = document.getElementById(SCALE[pid]); if (!inp) return;
+  let h = document.getElementById(SCALE[pid] + '_ai');
+  if (!h) { h = document.createElement('small'); h.id = SCALE[pid] + '_ai'; h.style.cssText = 'color:var(--mut);display:block;margin:-6px 4px 10px'; inp.closest('label').after(h); }
+  h.textContent = '🤖 عم اقرأ الوزن من الصورة…';
+  const fail = () => { if (document.body.contains(h)) h.textContent = 'ما قدرت اقرأ الوزن من الصورة، اكتبه إنت.'; };
+  try {
+    const img = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+    const tok = ((await sb.auth.getSession()).data.session || {}).access_token;
+    const resp = await fetch(CFG.url + '/functions/v1/read-scale', {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + tok, apikey: CFG.key}, body: JSON.stringify({image: img})});
+    const j = await resp.json().catch(() => ({}));
+    if (!document.body.contains(inp)) return;
+    if (!j || !j.kg) return fail();
+    if (!inp.value || inp.dataset.ai === inp.value) {
+      inp.value = fmt(j.kg); inp.dataset.ai = inp.value; inp.dispatchEvent(new Event('input', {bubbles: true}));
+      h.textContent = `🤖 الوزن من الصورة: ${fmt(j.kg)} كغ. تأكد منه قبل الحفظ.`;
+    } else h.textContent = `🤖 الصورة بتقول ${fmt(j.kg)} كغ، وإنت كاتب ${inp.value}. تأكد.`;
+  } catch (e) { fail(); }
+}
 async function uploadPic(id, folder){
   const blob = PICS[id]; if (!blob) return null;
   const path = `${S.plant}/${folder}/${todayStr()}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;

@@ -138,7 +138,10 @@ const curOf = x => (x && x.currency === 'USD') ? 'USD' : 'SYP';
 const PCUR = {SYP: 'ل.س', USD: '$', TRY: 'تركي'};
 const cTag = c => c === 'USD' ? ' $' : '';
 // سعر التاجر: بالكيلو إذا عنده price_kg، وإلا للجرة
-const trPrice = t => t.price_kg ? fmt(t.price_kg) + cTag(curOf(t)) + ' للكيلو' : t.price ? fmt(t.price) + cTag(curOf(t)) : 'بانتظار السعر';
+// السعرين دايماً سوا: سعر الكيلو وسعر الجرة (رشيد 22/12)، كيلو الجرة من الإعدادات
+const kgPx = (p, kgc, cur) => cur === 'USD' ? fmt(Math.round(p / kgc * 10000) / 10000) : fmt(Math.round(p / kgc * 100) / 100);
+const trPrice = t => { const kgc = S.c.kgcP || 9.5, c = cTag(curOf(t));
+  return t.price_kg ? `${fmt(t.price_kg)}${c} للكيلو (${fmt(t.price)}${c} للجرة)` : t.price ? `${fmt(t.price)}${c} للجرة (${kgPx(t.price, kgc, curOf(t))}${c} للكيلو)` : 'بانتظار السعر'; };
 // سعر الكيلو لحمولة تاجر بالكيلو (من سعر الجرة المحفوظ عالحمولة)
 const loadKgPrice = l => l.trader_price_kg ? Math.round(Number(l.price_per_cylinder || l.trader_price) / Number(l.kg_per_cylinder) * 100) / 100 : null;
 const WALK = 'زبون مفرق';
@@ -747,7 +750,7 @@ function aLoadSheet(l){
     <div class="kv"><span>الصافي</span><b>${net ? fmt(net) + ' كغ' : '–'}</b></div>
     <div class="kv"><span>الجرات (الصافي ÷ ${fmt(l.kg_per_cylinder)})</span><b>${net ? fmt(net / l.kg_per_cylinder, 1) : '–'}</b></div>
     <div class="kv"><span>جرات فاضية / مليانة</span><b>${l.empty_count} / ${l.full_count}</b></div>
-    <div class="kv"><span>السعر</span><b>${loadKgPrice(l) ? fmt(loadKgPrice(l)) + cTag(l.currency) + ' للكيلو' : l.price_per_cylinder || l.trader_price ? fmt(l.price_per_cylinder || l.trader_price) + cTag(l.currency) : 'بانتظار السعر'}</b></div>
+    <div class="kv"><span>السعر</span><b>${loadKgPrice(l) ? `${fmt(loadKgPrice(l))}${cTag(l.currency)} للكيلو (${fmt(l.price_per_cylinder || l.trader_price)}${cTag(l.currency)} للجرة)` : l.price_per_cylinder || l.trader_price ? `${fmt(l.price_per_cylinder || l.trader_price)}${cTag(l.currency)} للجرة (${kgPx(l.price_per_cylinder || l.trader_price, l.kg_per_cylinder, l.currency)}${cTag(l.currency)} للكيلو)` : 'بانتظار السعر'}</b></div>
     ${l.bill != null ? `<div class="kv"><span>الفاتورة</span><b class="big">${fmt(l.bill)}${cTag(l.currency)}</b></div>${Number(l.discount) ? `<div class="kv"><span>حسم</span><b>${fmt(l.discount)}</b></div>` : ''}
       <div class="kv"><span>مدفوع منها</span><b>${fmt(l.paid)}</b></div><div class="kv"><span>باقي</span><b>${fmt(l.remaining)}${cTag(l.currency)}</b></div>` : ''}</div>`;
   if (l.ai_flag) h += `<div class="card bad"><b>🔴 الذكاء الصناعي ما بعت الفاتورة</b><div>${esc(l.ai_flag)}</div><small>شيّك عليها، وإذا كلشي تمام اكبس تم التحقق.</small></div>`;
@@ -809,7 +812,7 @@ A.delLoad = async b => { if (!await ask('أكيد بدك تحذف هالحمول
 A.pic = b => showPic(b.dataset.p, b.dataset.t);
 
 // ---------- التجار ----------
-VIEW.acc.traders = async () => {
+VIEW.acc.traders = async () => { await trKgc();
   const trs = await traders(true); const f = S.c.trF || 'all'; const s = (S.c.trS || '').trim();
   let list = trs.filter(t => t.active || f === 'off');
   if (f === 'account') list = list.filter(t => t.kind === 'account'); if (f === 'cash') list = list.filter(t => t.kind === 'cash');
@@ -834,9 +837,22 @@ A.trAdd = () => {
     <div class="seg" id="tak"><button class="on" data-a="segPick" data-v="account">حساب مستمر</button><button data-a="segPick" data-v="cash">نقدي</button></div>
     ${isMgr() ? `<div class="f"><span>عملة الحساب (للحساب المستمر)</span><div class="seg" id="tac"><button class="on" data-a="trCur" data-v="SYP">سوري</button><button data-a="trCur" data-v="USD">دولار $</button></div></div>` : ''}
     <label class="f"><span id="tapl">السعر (ل.س)</span><input class="i n" id="tap" inputmode="decimal" data-dec="1"></label>
-    <div class="seg" id="tau"><button class="${false ? '' : 'on'}" data-a="segPick" data-v="cyl">للجرة</button><button class="${false ? 'on' : ''}" data-a="segPick" data-v="kg">للكيلو (قازان)</button></div>
+    <div class="seg" id="tau"><button class="${false ? '' : 'on'}" data-a="trUnit" data-v="cyl">للجرة</button><button class="${false ? 'on' : ''}" data-a="trUnit" data-v="kg">للكيلو</button></div>
+    <p id="tauH" style="color:var(--mut);font-size:13px;margin:0"></p>
     <label class="f"><span>اسم غروب الواتساب (للحساب المستمر)</span><input class="i" id="tag"></label>
-    <button class="btn a w" data-a="trAddSave">حفظ</button>`); };
+    <button class="btn a w" data-a="trAddSave">حفظ</button>`); trUnitWire('tau', 'tap'); };
+// سعر الجرة ↔ سعر الكيلو (كيلو الجرة من الإعدادات، 9.5): التبديل بيحوّل الرقم المكتوب، وتحت الخانة السعر بالوحدة التانية (رشيد 22/12)
+const trKgc = async () => { if (!S.c.kgcP) { try { S.c.kgcP = Number(((await q(sb.from('plant_settings').select('kg_per_cylinder').eq('plant_id', S.plant)))[0] || {}).kg_per_cylinder) || 9.5; } catch (_) { return 9.5; } } return S.c.kgcP; };
+const r2 = v => Math.round(v * 100) / 100;
+const trUnitHint = (sid, iid) => { const h = $('#' + sid + 'H'), p = nval(iid), kgc = S.c.kgcP || 9.5; if (!h) return;
+  h.textContent = p && !isNaN(p) && p > 0 ? (segVal(sid) === 'kg' ? `يعني ${fmt(r2(p * kgc))} للجرة` : `يعني ${fmt(r2(p / kgc))} للكيلو`) : ''; };
+const trUnitWire = async (sid, iid) => { const i = $('#' + iid); if (!i) return; i.dataset.bu = segVal(sid); i.dataset.bv = nval(iid) || '';
+  i.addEventListener('input', () => { i.dataset.bu = segVal(sid); i.dataset.bv = nval(iid) || ''; trUnitHint(sid, iid); });
+  await trKgc(); trUnitHint(sid, iid); };
+A.trUnit = async b => { const sid = b.parentElement.id, iid = sid === 'tau' ? 'tap' : 'tep', i = $('#' + iid); const was = segVal(sid); A.segPick(b);
+  const now = b.dataset.v; if (i && was !== now) { const kgc = await trKgc(); const bv = Number(i.dataset.bv);
+    if (bv > 0) i.value = fmt(i.dataset.bu === now ? bv : now === 'kg' ? r2(bv / kgc) : r2(bv * kgc)); }
+  trUnitHint(sid, iid); };
 A.trCur = b => { A.segPick(b); const l = $('#tapl') || $('#tepl'); if (l) l.textContent = b.dataset.v === 'USD' ? 'السعر ($)' : 'السعر (ل.س)'; };
 A.trAddSave = async b => { if (!val('tan')) return toast('اكتب الاسم', 1); const p = nval('tap');
   const cur = $('#tac') && segVal('tak') === 'account' ? segVal('tac') : 'SYP';
@@ -924,11 +940,12 @@ A.trEdit = () => { const t = S.c.trCur;
   setSheet(head('تعديل ' + esc(t.name)) + `<label class="f"><span>الاسم</span><input class="i" id="ten" value="${esc(t.name)}"></label>
     ${isMgr() && t.kind === 'account' ? `<div class="f"><span>عملة الحساب</span><div class="seg" id="tec"><button class="${curOf(t) === 'SYP' ? 'on' : ''}" data-a="trCur" data-v="SYP">سوري</button><button class="${curOf(t) === 'USD' ? 'on' : ''}" data-a="trCur" data-v="USD">دولار $</button></div><small style="color:var(--mut)">بتتغير بس إذا رصيده صافي (0). غيّر السعر معها.</small></div>` : ''}
     <label class="f"><span id="tepl">السعر (${curOf(t) === 'USD' ? '$' : 'ل.س'})</span><input class="i n" id="tep" inputmode="decimal" data-dec="1" value="${t.price_kg ? fmt(t.price_kg) : t.price ? fmt(t.price) : ''}"></label>
-    <div class="seg" id="teu"><button class="${t.price_kg ? '' : 'on'}" data-a="segPick" data-v="cyl">للجرة</button><button class="${t.price_kg ? 'on' : ''}" data-a="segPick" data-v="kg">للكيلو (قازان)</button></div>
+    <div class="seg" id="teu"><button class="${t.price_kg ? '' : 'on'}" data-a="trUnit" data-v="cyl">للجرة</button><button class="${t.price_kg ? 'on' : ''}" data-a="trUnit" data-v="kg">للكيلو</button></div>
+    <p id="teuH" style="color:var(--mut);font-size:13px;margin:0"></p>
     <label class="f"><span>غروب الواتساب</span><input class="i" id="teg" value="${esc(t.whatsapp_group || '')}"></label>
     <div class="seg" id="tek"><button class="${t.kind === 'account' ? 'on' : ''}" data-a="segPick" data-v="account">حساب مستمر</button><button class="${t.kind === 'cash' ? 'on' : ''}" data-a="segPick" data-v="cash">نقدي</button></div>
     ${isMgr() ? `<div class="sw"><span>التاجر شغّال</span><input type="checkbox" id="tea" ${t.active ? 'checked' : ''}></div>` : ''}
-    <button class="btn a w" data-a="trEditSave">حفظ</button>`); };
+    <button class="btn a w" data-a="trEditSave">حفظ</button>`); trUnitWire('teu', 'tep'); };
 A.trEditSave = async b => { const t = S.c.trCur; const p = nval('tep');
   const byKg = segVal('teu') === 'kg' && p && !isNaN(p);
   const u = {name: val('ten'), price: p && !isNaN(p) && !byKg ? p : null, price_kg: byKg ? p : null, whatsapp_group: val('teg') || null, kind: segVal('tek')};

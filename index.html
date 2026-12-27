@@ -1094,14 +1094,15 @@ VIEW.acc.rep = async () => {
     const tkg = Number(r.total_kg ?? r.kg), rkg = Number(r.retail_kg || 0);
     const cyl = Math.round(tkg / 9.5);
     const pbm = r.payments_by_method || {}, rbc = r.retail_by_currency || {}, pbu = r.payments_usd_by_method || {}, pbt = r.payments_try_by_method || {};
+    const rsy = Number(rbc.SYP || 0);   // رشيد 27/12: خانة الفواتير = الحمولات (مع النقدي) + مفرق اليوم بالسوري. مفرق الدولار والتركي بيضل بخانته.
     const us = v => Number(v || 0) ? `<small>+ ${fmt(v)} $</small>` : ''; const ts = v => Number(v || 0) ? `<small>+ ${fmt(v)} تركي</small>` : '';
     // شكل رشيد 20/12: المجموع، الجرات، عدد الحمل، وسطر لكل تاجر (كيلو حمولاته - جراتها) من الأكبر، والمفرق آخر شي
     const c1 = v => fmt(Math.round(v / 9.5 * 10) / 10);
     const dayTxt = [`مجموع اليوم ${fmt(Math.round(tkg))} كيلو`, `${fmt(cyl)} جره`, `${r.loads} حمل${rkg ? ' + مفرق' : ''}`,
       ...(r.traders || []).filter(t => Number(t.kg) > 0).sort((x, y) => Number(y.kg) - Number(x.kg)).map(t => `${t.name}: ${fmt(Number(t.kg))} كيلو - ${c1(Number(t.kg))} جره`),
       ...(rkg ? [`مفرق: ${fmt(rkg)} كيلو - ${c1(rkg)} جره`] : [])].join('\n\n');
-    h += dateNav() + `<div class="kpis"><div class="kpi"><span>حمولات</span><b>${r.loads}</b></div><div class="kpi"><span>كيلو طالع</span><b>${fmt(tkg)}</b>${rkg ? `<small>منها مفرق ${fmt(rkg)}</small>` : ''}</div>
-      <div class="kpi"><span>جرات</span><b>${fmt(cyl)}</b></div><div class="kpi"><span>فواتير</span><b>${fmt(r.bills)}</b>${us(r.bills_usd)}</div>
+    h += dateNav() + `<div class="kpis"><div class="kpi"><span>حمولات</span><b>${r.loads}</b></div><div class="kpi"><span>كيلو طالع</span><b>${fmt(tkg)}</b>${rkg ? `<small style="display:block">منها مفرق ${fmt(rkg)}</small>` : ''}</div>
+      <div class="kpi"><span>جرات</span><b>${fmt(cyl)}</b></div><div class="kpi"><span>فواتير</span><b>${fmt(Number(r.bills) + rsy)}</b>${rsy ? `<small style="display:block">منها مفرق ${fmt(rsy)}</small>` : ''}${us(r.bills_usd)}</div>
       <div class="kpi"><span>شام كاش</span><b>${fmt(pbm.sham_cash || 0)}</b>${us(pbu.sham_cash)}${ts(pbt.sham_cash)}</div><div class="kpi"><span>نقدي</span><b>${fmt(pbm.cash || 0)}</b>${us(pbu.cash)}${ts(pbt.cash)}</div>
       ${Object.keys(rbc).length ? `<div class="kpi"><span>مفرق</span><b style="font-size:16px">${Object.entries(rbc).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join('<br>')}</b>${r.retail_waiting ? `<small>${r.retail_waiting} لسا ما انقبض</small>` : ''}</div>` : ''}
       <div class="kpi"><span>مصاريف</span><b>${fmt(r.expenses)}</b></div></div>`;

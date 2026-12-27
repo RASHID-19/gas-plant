@@ -159,6 +159,7 @@ function errMsg(e){
   const m = (e && (e.message || e.error_description)) || String(e);
   const code = e && e.code;
   if (code === '42501' || /row-level security|permission denied/i.test(m)) return 'ما عندك صلاحية لهالشي';
+  if (e && e.netCut) return m;
   if (/Failed to fetch|NetworkError|network|Load failed/i.test(m)) return 'ما في نت أو الموقع ما رد، جرب كمان مرة';
   if (/Invalid login credentials/i.test(m)) return 'اسم المستخدم أو كلمة السر غلط';
   if (/duplicate key/i.test(m)) return 'هالاسم موجود من قبل';
@@ -166,6 +167,31 @@ function errMsg(e){
 }
 async function q(p){ const {data, error} = await p; if (error) throw error; return data; }
 const rpc = (fn, args) => q(sb.rpc(fn, args));
+// ---------- الحفظ مرة وحدة (28/12): إذا النت قطع بالنص، نفس الشاشة بتعيد نفس العملية برقمها، والقاعدة ما بتسجّلها مرتين ----------
+const uuid = () => crypto.randomUUID ? crypto.randomUUID() : ([1e7] + -1e3 + -4e3 + -8e3 + -1e11).replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
+let KEYS = {}, MADE = {};
+const newForm = () => { KEYS = {}; MADE = {}; for (const k in PICS) delete PICS[k]; for (const k in PICUP) delete PICUP[k]; };
+const keyOf = slot => KEYS[slot] || (KEYS[slot] = uuid());
+const isNet = e => !!e && (e.netCut || (!e.code || typeof e.code !== 'string' || e.code === '') && /failed to fetch|networkerror|network ?request|load failed|network connection|aborted|timed? ?out|upstream|bad gateway|service unavailable|gateway time/i.test(e.message || ''));
+const NETMSG = 'النت قطع وما بعرف إذا انحفظت. اكبس حفظ مرة تانية من نفس الشاشة، ما رح تتسجّل مرتين';
+const netErr = () => Object.assign(new Error(NETMSG), {netCut: true});
+const TRY_MS = [25000, 700, 2000];   // أطول انتظار، وبعدين كم مننطر قبل كل إعادة
+const limit = p => { let t; return Promise.race([p, new Promise((_, no) => { t = setTimeout(() => no(netErr()), TRY_MS[0]); })]).finally(() => clearTimeout(t)); };
+async function again(f){ for (let i = 1; ; i++) { try { return await limit(f(i)); } catch (e) { if (!isNet(e)) throw e; if (i >= TRY_MS.length) throw netErr(); await new Promise(r => setTimeout(r, TRY_MS[i])); } } }
+const once = (fn, args, slot) => again(() => rpc('do_once', {p_key: keyOf(slot || fn), p_fn: fn, p_args: args}));
+// إضافة سطر برقم من عنا: إذا طلع إنو انحفظ من قبل، مناخد نفس السطر
+async function insOnce(table, row, slot){ const client_key = keyOf(slot || table);
+  return again(async () => { try { return await q(sb.from(table).insert({...row, client_key}).select('*').single()); }
+    catch (e) { if (e.code !== '23505' || !/client_key/.test(e.message + (e.details || ''))) throw e;
+      const was = (await q(sb.from(table).select('*').eq('client_key', client_key)))[0]; if (!was) throw e;
+      const eq = (a, b) => (a ?? '') === (b ?? '') || (a != null && b != null && a !== '' && b !== '' && Number(a) === Number(b));
+      if (Object.keys(row).some(k => !/photo/.test(k) && !eq(row[k], was[k]))) throw new Error('هالتسجيل انحفظ من أول مرة. سكّر الشاشة وشوف القائمة، وإذا بدك واحد غيره افتح شاشة جديدة');
+      return was; } }); }
+// اسم جديد (تاجر، شاري، نوع مصروف…) مع الحفظ: مرة وحدة لو انكبس الحفظ مرتين
+async function makeOnce(slot, name, make, find){ const k = slot + '|' + name; if (MADE[k]) return MADE[k];
+  let cut = !!MADE['cut|' + k];
+  return MADE[k] = await again(async () => { try { return await make(); } catch (e) { if (isNet(e)) { cut = true; MADE['cut|' + k] = 1; throw e; } if (cut) { const id = await find(); if (id) return id; } throw e; } }).catch(e => { if (isNet(e)) MADE['cut|' + k] = 1; throw e; }); }
+const insName = (table, name, col = 'name') => makeOnce(table, name, async () => (await q(sb.from(table).insert({plant_id: S.plant, [col]: name}).select('id').single())).id, async () => ((await q(sb.from(table).select('id').eq('plant_id', S.plant).eq(col, name)))[0] || {}).id);
 // الكيلو الطالع = الحمولات + غاز المفرق (الأغراض متل الصمام ما بتنحسب)
 const dayKg = async (d, loads) => { const lk = loads.reduce((s, l) => s + Number(l.net_kg || 0), 0);
   try { const r = await rpc('day_kg', {p_plant: S.plant, p_date: d}); return {total: Number(r.total_kg), retail: Number(r.retail_kg)}; }
@@ -211,7 +237,7 @@ async function compress(file){
     return await new Promise(r => c.toBlob(r, 'image/jpeg', 0.72)) || file;
   } catch (e) { return file; }
 }
-const PICS = {};
+const PICS = {}, PICUP = {};
 function photoField(id, label){
   return `<label class="f"><span>${label}</span><button type="button" class="ph" id="${id}_b" data-a="pick" data-id="${id}"><span style="font-size:24px">📷</span><span id="${id}_t">صوّر أو اختار صورة</span></button>
   <input type="file" accept="image/*" capture="environment" id="${id}" hidden data-photo="1"></label>`;
@@ -246,10 +272,10 @@ async function scaleRead(pid, blob){
 }
 async function uploadPic(id, folder){
   const blob = PICS[id]; if (!blob) return null;
-  const path = `${S.plant}/${folder}/${todayStr()}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`;
-  await q(sb.storage.from('gas-photos').upload(path, blob, {contentType: 'image/jpeg', upsert: false}));
-  delete PICS[id];
-  return path;
+  // الصورة بتنرفع مرة وحدة، وبتضل محفوظة إذا الحفظ ما زبط لحتى تعيد
+  let u = PICUP[id]; if (!u || u.blob !== blob) u = PICUP[id] = {blob, path: `${S.plant}/${folder}/${todayStr()}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.jpg`, ok: false};
+  if (!u.ok) { await again(async () => { try { await q(sb.storage.from('gas-photos').upload(u.path, blob, {contentType: 'image/jpeg', upsert: false})); } catch (e) { if (u.cut && /exist|duplicate/i.test(e.message || '')) return; if (isNet(e) || e.name === 'StorageUnknownError') { u.cut = true; throw netErr(); } throw e; } }); u.ok = true; }
+  return u.path;
 }
 async function showPic(path, title){
   sheet(`<h3><span>${esc(title)}</span><button class="x" data-a="close">✕</button></h3><div class="spin"></div>`);
@@ -260,7 +286,7 @@ async function showPic(path, title){
 
 // ---------- sheets ----------
 let sheetBack = null;
-function sheet(html){ closeSheet(true); const o = document.createElement('div'); o.className = 'ov'; o.id = 'ov';
+function sheet(html){ closeSheet(true); newForm(); const o = document.createElement('div'); o.className = 'ov'; o.id = 'ov';
   o.innerHTML = `<div class="sh" role="dialog" aria-modal="true"><div class="grab"></div><div id="shc">${html}</div></div>`;
   o.addEventListener('click', e => { if (e.target === o) closeSheet(); }); document.body.appendChild(o); }
 function setSheet(html){ const c = $('#shc'); if (c) c.innerHTML = html; }
@@ -406,7 +432,7 @@ A.qPaySave = async b => {
   const cur = segVal('qpc') || 'SYP';
   if (!await ask(`استلمت ${fmt(amt)} ${PCUR[cur]} نقدي من ${esc(name)}؟`, 'سجّل')) return;
   await busy(b, async () => {
-    await rpc('record_payment', {p_trader: Number(tid), p_amount: amt, p_method: 'cash', p_account: 'current', p_currency: cur, p_note: val('qpn') || 'استلام نقدي على القبان'});
+    await once('record_payment', {p_trader: Number(tid), p_amount: amt, p_method: 'cash', p_account: 'current', p_currency: cur, p_note: val('qpn') || 'استلام نقدي على القبان'});
     closeSheet(); toast(`انسجلت ✓ ${fmt(amt)} ${PCUR[cur]} من ${name}`); refreshBody();
   });
 };
@@ -444,7 +470,9 @@ A.qFullSave = async (b) => {
   if (S.role === 'qabban' && !PICS.fph) return toast('صوّر القبان قبل الحفظ', 1);
   await busy(b, async () => {
     const p = await uploadPic('fph', 'loads');
-    await rpc('set_full_weight', {p_load: l.id, p_full_weight: w, p_full_photo: p, p_full_count: c == null || isNaN(c) ? null : c});
+    let cut = !!MADE.fw;
+    await again(async () => { try { await rpc('set_full_weight', {p_load: l.id, p_full_weight: w, p_full_photo: p, p_full_count: c == null || isNaN(c) ? null : c}); }
+      catch (e) { if (isNet(e)) { cut = MADE.fw = true; throw e; } const was = cut && (await q(sb.from('qabban_loads').select('full_weight').eq('id', l.id)))[0]; if (!was || Number(was.full_weight) !== w) throw e; } }).catch(e => { if (isNet(e)) MADE.fw = true; throw e; });
     closeSheet(true); toast('انحفظ الوزن المليان ✓');
     await refreshBody();
     const nl = S.c.ql[l.id]; if (nl && (nl.status === 'cash_ready' || nl.status === 'cash_partial')) qCash(nl);
@@ -467,7 +495,7 @@ A.qCollect = async (b) => {
   const l = S.c.ql[b.dataset.id]; const amt = b.dataset.all ? Number(l.cash_total_due) : nval('cp'); const cur = b.dataset.all ? 'SYP' : (segVal('cpc') || 'SYP');
   if (!amt || isNaN(amt) || amt <= 0) return toast('اكتب شقد قبضت', 1);
   if (!b.dataset.all && !await ask(`قبضت ${fmt(amt)} ${PCUR[cur]} من ${esc(l.trader_name)}؟`, 'إي قبضت')) return;
-  await busy(b, async () => { const r = await rpc('collect_cash', {p_load: l.id, p_amount: amt, p_currency: cur});
+  await busy(b, async () => { const r = await once('collect_cash', {p_load: l.id, p_amount: amt, p_currency: cur});
     closeSheet(true); toast(r.rate_pending ? 'انسجل ✓ بانتظار سعر الصرف من المحاسب' : Number(r.still_owed) > 0 ? `انسجل ✓ باقي عليه ${fmt(r.still_owed)}` : 'انسجل ✓ مقبوض بالكامل'); refreshBody(); });
 };
 
@@ -496,7 +524,7 @@ const itemPick = (id, items) => `<label class="f"><span>الغرض</span><select
     <label class="f" id="${id}nBox" hidden><span>اسم الغرض الجديد</span><input class="i" id="${id}n"></label>`;
 const itemWire = id => $('#' + id).addEventListener('change', e => { $('#' + id + 'nBox').hidden = e.target.value !== '__new'; });
 const itemVal = id => { const v = val(id); return v === '__new' ? (val(id + 'n') || '').trim() : v; };
-function qNewForm(kind){
+function qNewForm(kind){ newForm();
   const it = kind === 'i';
   const seg = `<div class="seg"><button class="${kind === 'w' ? 'on' : ''}" data-a="qKind" data-v="w">جملة</button><button class="${kind === 'r' ? 'on' : ''}" data-a="qKind" data-v="r">مفرق</button><button class="${it ? 'on' : ''}" data-a="qKind" data-v="i">بيع غرض</button></div>`;
   if (kind === 'w') {
@@ -547,7 +575,7 @@ A.rPay = b => { A.segPick(b); rSync(); };
 A.qSaveRA = async b => { const tid = Number((val('rb') || '').slice(1)); const c = nval('rc'); const byKg = segVal('ru') === 'kg';
   if (!tid) return toast('اختار التاجر', 1); if (!c || isNaN(c) || c <= 0) return toast(byKg ? 'اكتب كم كيلو' : 'اكتب عدد الجرات', 1);
   const t = S.c.qt.find(x => x.id === tid) || {};
-  await busy(b, async () => { await rpc('qabban_retail_on_account', {p_trader: tid, p_cylinders: byKg ? null : c, p_kg: byKg ? c : null});
+  await busy(b, async () => { await once('qabban_retail_on_account', {p_trader: tid, p_cylinders: byKg ? null : c, p_kg: byKg ? c : null});
     closeSheet(true); toast(`انحفظ ✓ على حساب ${t.name || ''}`); S.c.tr = null; refreshBody(); }); };
 A.segPick = b => { b.parentElement.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
 const segVal = id => { const b = document.querySelector(`#${id} button.on`); return b ? b.dataset.v : null; };
@@ -560,9 +588,9 @@ A.qSaveW = async (b) => {
   if (!ew || isNaN(ew)) return toast('اكتب الوزن الفاضي', 1);
   if (S.role === 'qabban' && !PICS.nph) return toast('صوّر القبان قبل الحفظ', 1);
   await busy(b, async () => {
-    if (tid === 'new') { tid = await rpc('add_trader', {p_plant: S.plant, p_name: val('ntn'), p_kind: segVal('ntk')}); }
+    if (tid === 'new') { const nn = val('ntn'), nk = segVal('ntk'); tid = await makeOnce('trader', nn, () => rpc('add_trader', {p_plant: S.plant, p_name: nn, p_kind: nk}), async () => ((await q(sb.from('qabban_traders').select('id').eq('plant_id', S.plant).eq('name', nn)))[0] || {}).id); }
     const p = await uploadPic('nph', 'loads');
-    await rpc('create_load', {p_plant: S.plant, p_trader_id: Number(tid), p_driver_name: drvVal('nd'), p_empty_count: ec,
+    await once('create_load', {p_plant: S.plant, p_trader_id: Number(tid), p_driver_name: drvVal('nd'), p_empty_count: ec,
       p_full_count: fc == null || isNaN(fc) ? 0 : fc, p_empty_weight: ew, p_empty_photo: p});
     closeSheet(true); toast('انحفظت ✓ بانتظار التعبئة'); S.c.tr = null; refreshBody(); });
 };
@@ -581,17 +609,17 @@ A.qSaveR = async (b) => {
     if (bid === 'walk') { name = val('rwn') || WALK; let w = S.c.rb.find(x => x.name === WALK);
       if (!w) { try { w = await q(sb.from('retail_buyers').insert({plant_id: S.plant, name: WALK}).select('id').single()); } catch (_) { w = (await q(sb.from('retail_buyers').select('id').eq('plant_id', S.plant).eq('name', WALK)))[0]; } }
       bid = w.id; }
-    else if (bid === 'new') { name = val('rbn'); const r = await q(sb.from('retail_buyers').insert({plant_id: S.plant, name}).select('id').single()); bid = r.id; }
+    else if (bid === 'new') { name = val('rbn'); bid = await insName('retail_buyers', name); }
     else if (bid[0] === 't') { const t = S.c.qt.find(x => 't' + x.id === bid) || {}; name = t.name;
-      const ins = await q(sb.from('retail_sales').insert({plant_id: S.plant, buyer_name: name, trader_id: t.id, ...qty, currency: cur}).select('id').single());
+      const ins = await insOnce('retail_sales', {plant_id: S.plant, buyer_name: name, trader_id: t.id, ...qty, currency: cur});
       await retDone(ins, b, c * p, cur); return; }
     else name = (S.c.rb.find(x => String(x.id) === bid) || {}).name;
-    const ins = await q(sb.from('retail_sales').insert({plant_id: S.plant, buyer_name: name, retail_buyer_id: Number(bid), ...qty, currency: cur}).select('id').single());
+    const ins = await insOnce('retail_sales', {plant_id: S.plant, buyer_name: name, retail_buyer_id: Number(bid), ...qty, currency: cur});
     await retDone(ins, b, c * p, cur); });
 };
 async function retDone(ins, b, amt, cur){
   let got = false;
-  if (b.dataset.c && amt > 0) { try { await rpc('collect_retail', {p_id: ins.id}); got = true; } catch (e) { toast('انحفظ، بس القبض ما انسجل: ' + errMsg(e), 1); } }
+  if (b.dataset.c && amt > 0) { try { await once('collect_retail', {p_id: ins.id}); got = true; } catch (e) { if (isNet(e)) throw e; toast('انحفظ، بس القبض ما انسجل: ' + errMsg(e), 1); } }
   closeSheet(true);
   toast(amt > 0 ? `انحفظ ✓ ${fmt(amt)} ${CURS[cur]}${got ? ' · مقبوض' : ' · جاهز للقبض'}` : 'انحفظ ✓ السعر مطلوب'); refreshBody();
 }
@@ -628,6 +656,7 @@ VIEW.acc.loads = async () => {
   h += `<div class="kpis"><div class="kpi"><span>الحمولات</span><b>${loads.length}</b></div><div class="kpi"><span>كيلو طالع</span><b>${fmt(kg.total)}</b>${kgSub(kg)}</div>
     <div class="kpi"><span>فواتير (ل.س)</span><b>${fmt(bills)}</b>${billsU ? `<small>+ ${fmt(billsU)} $</small>` : ''}</div><div class="kpi ${rem > 0 || remU > 0 ? 'r' : 'g'}"><span>باقي ما اندفع</span><b>${fmt(rem)}</b>${remU ? `<small>+ ${fmt(remU)} $</small>` : ''}</div></div>`;
   if (toApprove) h += `<div class="banner">${toApprove} حمولة بانتظار موافقتك</div>`;
+  h += outBanner(loads);
   h += loads.length ? loads.map(aRow).join('') : '<div class="empty">ما في حمولات بهاليوم</div>';
   const priced = retail.filter(r => Number(r.total) !== 0); // no-price rows sit in the card on top
   const rCash = priced.filter(r => !r.on_account), rAcc = priced.filter(r => r.on_account);
@@ -696,13 +725,13 @@ function retPay(r){
 const retGet = async id => (await q(sb.from('retail_sales').select('*').eq('id', id)))[0];
 A.rcAll = async b => { const r = await retGet(b.dataset.id); if (!r) return; const left = rLeftOf(r);
   if (!await ask(`قبضت ${fmt(left)} ${CUR[r.currency]} من ${esc(r.buyer_name)}؟`, 'إي قبضت')) return;
-  await busy(b, async () => { await rpc('collect_retail', {p_id: r.id}); toast('انسجل ✓ مقبوض'); refreshBody(); }); };
+  await busy(b, async () => { await once('collect_retail', {p_id: r.id}, 'rcAll' + r.id); delete KEYS['rcAll' + r.id]; toast('انسجل ✓ مقبوض'); refreshBody(); }); };
 A.rcPart = async b => { const r = await retGet(b.dataset.id); if (!r) return;
   sheet(head('قبضت جزء من ' + esc(r.buyer_name)) + `<p style="color:var(--mut)">المبلغ ${fmt(r.total)} ${CUR[r.currency]} · الباقي ${fmt(rLeftOf(r))}</p>
     <label class="f"><span>كم قبضت؟</span><input class="i n" id="rcv" inputmode="decimal" data-dec="1"></label>
     <button class="btn a w" data-a="rcPartSave" data-id="${r.id}">سجّل</button>`); };
 A.rcPartSave = async b => { const v = nval('rcv'); if (!v || isNaN(v) || v <= 0) return toast('اكتب المبلغ اللي قبضته', 1);
-  await busy(b, async () => { const r = await rpc('collect_retail', {p_id: Number(b.dataset.id), p_amount: v}); closeSheet(true);
+  await busy(b, async () => { const r = await once('collect_retail', {p_id: Number(b.dataset.id), p_amount: v}); closeSheet(true);
     const left = rLeftOf(r); toast(left > 0 ? `انسجل ✓ باقي ${fmt(left)}` : 'انسجل ✓ مقبوض بالكامل'); refreshBody(); }); };
 A.retPrice = async b => { const r = (await q(sb.from('retail_sales').select('*').eq('id', b.dataset.id)))[0]; if (!r) return;
   const kgc = r.kg ? Number(r.kg) / Number(r.cylinders) : 9.5;
@@ -714,12 +743,20 @@ A.retPriceSave = async b => { const p = nval('rpp'); if (!p || isNaN(p) || p <= 
   const up = b.dataset.kg ? Math.round(p * Number(b.dataset.kg) * 100) / 100 : p;
   await busy(b, async () => { await q(sb.from('retail_sales').update({unit_price: up, currency: segVal('rpc'), note: null}).eq('id', b.dataset.id));
     closeSheet(true); toast('انحفظ السعر ✓'); refreshBody(); }); };
+// انوافق عليها وما انكبس «تم التحقق»: البوت ما بيبعتها للتاجر (28/12)
+const nvLoad = l => !!(l.approved_at && !l.verified_at && !l.bill_sent_at && l.whatsapp_group && l.trader_kind === 'account');
+const notOut = l => !!(l.approved_at && l.verified_at && !l.bill_sent_at && l.whatsapp_group && l.trader_kind === 'account' && Date.now() - Math.max(Date.parse(l.approved_at), Date.parse(l.verified_at)) > 6e5);
+const nvTxt = ls => ls.map(l => `${esc(l.trader_name)} (${fmt(l.bill)}${cTag(l.currency)})`).join('، ');
+function outBanner(ls){ const a = ls.filter(nvLoad), c = ls.filter(notOut);
+  return (a.length ? `<div class="banner" id="nvB">${a.length === 1 ? 'فاتورة ما انبعتت' : a.length + ' فواتير ما انبعتوا'}، ناقصها «تم التحقق»: ${nvTxt(a)}</div>` : '')
+    + (c.length ? `<div class="banner r" id="noB">🔴 ${c.length === 1 ? 'فاتورة ما وصلت لغروب التاجر' : c.length + ' فواتير ما وصلوا لغروب التاجر'} لسا: ${nvTxt(c)}</div>` : ''); }
 function aRow(l){
   const st = AST[l.status] || ['', 'n'];
   const sent = l.bill_sent_at ? ` · انبعتت ✓ ${hm(l.bill_sent_at)}` : '';
   const pillTxt = l.status === 'partial' ? `باقي ${fmt(l.remaining)}${cTag(l.currency)}` : st[0];
   const marks = (l.ai_flag ? `<span class="pill r" title="${esc(l.ai_flag)}">🔴 لازم تنتبه</span>` : '')
     + (l.needs_resend ? '<span class="pill o">بانتظار إعادة الإرسال</span>' : '')
+    + (nvLoad(l) ? '<span class="pill o">ناطرة تم التحقق</span>' : '') + (notOut(l) ? '<span class="pill r">الفاتورة ما انبعتت</span>' : '')
     + (l.verified_at ? '<span class="pill g">تم التحقق ✓</span>' : '');
   return `<button class="row ${l.bill_sent_at ? 'done' : ''}${l.ai_flag ? ' flag' : ''}" data-a="aLoad" data-id="${l.id}"><div class="rb"><b>${l.ai_flag ? '<i class="rdot"></i>' : ''}${esc(l.trader_name)}${l.count_mismatch ? ' ⚠️' : ''}</b>
     <small>${l.driver_name ? esc(l.driver_name) + ' · ' : ''}${l.full_weight ? fmt(l.net_kg) + ' كغ · ' + fmt(l.cylinders, 1) + ' جرة' : 'فارغ ' + fmt(l.empty_weight) + ' كغ'}${sent}</small>${marks ? `<span class="marks">${marks}</span>` : ''}</div>
@@ -758,6 +795,7 @@ function aLoadSheet(l){
       <div class="kv"><span>مدفوع منها</span><b>${fmt(l.paid)}</b></div><div class="kv"><span>باقي</span><b>${fmt(l.remaining)}${cTag(l.currency)}</b></div>` : ''}</div>`;
   if (l.ai_flag) h += `<div class="card bad"><b>🔴 الذكاء الصناعي ما بعت الفاتورة</b><div>${esc(l.ai_flag)}</div><small>شيّك عليها، وإذا كلشي تمام اكبس تم التحقق.</small></div>`;
   if (l.needs_resend) h += `<div class="card warn">انعدّلت الحمولة بعد ما انبعتت الفاتورة. الجديدة بتنبعت لحالها، وإذا ما انبعتت ابعتها إنت وكبس "انبعت التصحيح".</div>`;
+  if (nvLoad(l)) h += `<div class="card warn" id="nvC">الفاتورة لسا ما انبعتت. اكبس «تم التحقق» والبوت بيبعتها لغروب ${esc(l.whatsapp_group)} دغري.</div>`;
   if (l.count_mismatch) h += `<div class="card warn">⚠️ الوزن بيطلع <b>${fmt(net / l.kg_per_cylinder, 1)}</b> جرة بس المكتوب <b>${l.full_count}</b> جرة مليانة. تأكد من الوزن.</div>`;
   h += `<div class="btns">${l.empty_photo ? `<button class="btn l" data-a="pic" data-p="${esc(l.empty_photo)}" data-t="صورة الفارغ">📷 الفارغ</button>` : ''}${l.full_photo ? `<button class="btn l" data-a="pic" data-p="${esc(l.full_photo)}" data-t="صورة المليان">📷 المليان</button>` : ''}</div>`;
   if (l.status === 'not_approved') {
@@ -786,7 +824,7 @@ function aLoadSheet(l){
 }
 A.approve = async b => { const l = S.c.al[b.dataset.id]; const d = nval('disc') || 0; if (isNaN(d)) return toast('الحسم غلط', 1);
   await busy(b, async () => { await rpc('approve_load', {p_load: l.id, p_discount: d});
-    const nl = (await q(sb.from('v_loads').select('*').eq('id', l.id)))[0]; S.c.al[l.id] = nl; aLoadSheet(nl); sheetBack = () => refreshBody(); toast('انوافقت ✓ ابعت الفاتورة'); }); };
+    const nl = (await q(sb.from('v_loads').select('*').eq('id', l.id)))[0]; S.c.al[l.id] = nl; aLoadSheet(nl); sheetBack = () => refreshBody(); toast(nvLoad(nl) ? 'انوافقت ✓ اكبس «تم التحقق» لتنبعت' : 'انوافقت ✓'); }); };
 A.verify = async b => { await busy(b, async () => { await rpc('verify_load', {p_load: Number(b.dataset.id)}); closeSheet(true); toast('تم التحقق ✓'); refreshBody(); }); };
 A.unverify = async b => { await busy(b, async () => { await rpc('unverify_load', {p_load: Number(b.dataset.id)}); closeSheet(true); refreshBody(); }); };
 A.sent = async b => { await busy(b, async () => { const t = $('#btxt'); await rpc('mark_bill_sent', {p_load: Number(b.dataset.id), p_text: t ? t.textContent : null}); closeSheet(true); toast('تمام ✓'); refreshBody(); }); };
@@ -861,7 +899,7 @@ A.trCur = b => { A.segPick(b); const l = $('#tapl') || $('#tepl'); if (l) l.text
 A.trAddSave = async b => { if (!val('tan')) return toast('اكتب الاسم', 1); const p = nval('tap');
   const cur = $('#tac') && segVal('tak') === 'account' ? segVal('tac') : 'SYP';
   await busy(b, async () => { const byKg = segVal('tau') === 'kg' && p && !isNaN(p);
-    const id = await rpc('add_trader', {p_plant: S.plant, p_name: val('tan'), p_kind: segVal('tak'), p_price: p && !isNaN(p) && !byKg ? p : null, p_whatsapp_group: val('tag') || null});
+    const nn = val('tan'); const id = await makeOnce('trader', nn, () => rpc('add_trader', {p_plant: S.plant, p_name: nn, p_kind: segVal('tak'), p_price: p && !isNaN(p) && !byKg ? p : null, p_whatsapp_group: val('tag') || null}), async () => ((await q(sb.from('v_traders').select('id').eq('plant_id', S.plant).eq('name', nn)))[0] || {}).id);
     if (cur === 'USD') await q(sb.from('traders').update({currency: 'USD'}).eq('id', id));
     if (byKg) await q(sb.from('traders').update({price_kg: p}).eq('id', id));
     closeSheet(true); toast('انضاف ✓'); S.c.tr = null; refreshBody(); }); };
@@ -901,7 +939,7 @@ async function trSheet(){
 }
 A.retAcc = async () => { const t = S.c.trCur;
   const kgc = Number(((await q(sb.from('plant_settings').select('kg_per_cylinder').eq('plant_id', S.plant)))[0] || {}).kg_per_cylinder || 9.5);
-  setSheet(head('مفرق على حساب ' + esc(t.name)) + `<p style="color:var(--mut);font-size:13px">بينحسب على رصيد التاجر متل الحمولة.</p>
+  newForm(); setSheet(head('مفرق على حساب ' + esc(t.name)) + `<p style="color:var(--mut);font-size:13px">بينحسب على رصيد التاجر متل الحمولة.</p>
     <div class="seg" id="rau"><button class="on" data-a="retUnit" data-v="kg">بالكيلو</button><button data-a="retUnit" data-v="cyl">بالجرات</button></div>
     <label class="f"><span id="raql">كم كيلو؟</span><input class="i n" id="raq" inputmode="decimal" data-dec="1"></label>
     <label class="f"><span>سعر الجرة${cTag(curOf(t))}</span><input class="i n" id="rap" inputmode="decimal" data-dec="1" value="${t.price ? fmt(t.price) : ''}"></label>
@@ -913,7 +951,7 @@ A.retAcc = async () => { const t = S.c.trCur;
     $('#raTot').innerHTML = `<div class="kv"><span>المبلغ</span><b>${fmt(tot)} ${CURS[tc]}</b></div>`; };
   ['raq', 'rap'].forEach(id => $('#' + id).addEventListener('input', upd)); upd(); };
 A.itemAcc = async () => { const t = S.c.trCur; const tc = curOf(t); const items = await itemList();
-  setSheet(head('بيع غرض لـ ' + esc(t.name)) + `<p style="color:var(--mut);font-size:13px">بينحسب على رصيده، وما بينحسب من الغاز.</p>
+  newForm(); setSheet(head('بيع غرض لـ ' + esc(t.name)) + `<p style="color:var(--mut);font-size:13px">بينحسب على رصيده، وما بينحسب من الغاز.</p>
     ${itemPick('iai', items)}
     <label class="f"><span>العدد</span><input class="i n" id="iaq" inputmode="decimal" data-dec="1" value="1"></label>
     <label class="f"><span>سعر الواحد${cTag(tc)}</span><input class="i n" id="iap" inputmode="decimal" data-dec="1"></label>
@@ -929,7 +967,7 @@ A.itemAccSave = async b => { const t = S.c.trCur; const it = itemVal('iai'), qv 
   if (!it) return toast('اكتب اسم الغرض', 1); if (!qv || isNaN(qv) || qv <= 0) return toast('اكتب العدد', 1); if (!p || isNaN(p) || p <= 0) return toast('اكتب سعر الواحد', 1);
   if (!await ask(`${esc(it)}: ${fmt(qv)} × ${fmt(p)} على حساب ${esc(t.name)}؟`, 'سجّل')) return;
   await busy(b, async () => {
-    const r = await rpc('add_retail_on_account', {p_trader: t.id, p_cylinders: qv, p_unit_price: p, p_date: val('iad') || null, p_note: val('ian') || null, p_item: it});
+    const r = await once('add_retail_on_account', {p_trader: t.id, p_cylinders: qv, p_unit_price: p, p_date: val('iad') || null, p_note: val('ian') || null, p_item: it});
     toast(`انسجل ${fmt(r.total)} ${CURS[r.currency] || 'ل.س'} ✓`); const trs = await traders(true); S.c.trCur = trs.find(x => x.id === t.id); trSheet(); refreshBody(); }); };
 A.retUnit = b => { A.segPick(b); $('#raql').textContent = b.dataset.v === 'kg' ? 'كم كيلو؟' : 'كم جرة؟ (بيقبل كسور، مثلاً 6.4)'; $('#raq').dispatchEvent(new Event('input')); };
 A.retAccSave = async b => { const t = S.c.trCur; const qv = nval('raq'), p = nval('rap');
@@ -937,7 +975,7 @@ A.retAccSave = async b => { const t = S.c.trCur; const qv = nval('raq'), p = nva
   const kg = segVal('rau') === 'kg';
   if (!await ask(`مفرق ${fmt(qv)} ${kg ? 'كغ' : 'جرة'} على حساب ${esc(t.name)}؟`, 'سجّل')) return;
   await busy(b, async () => {
-    const r = await rpc('add_retail_on_account', {p_trader: t.id, p_cylinders: kg ? null : qv, p_kg: kg ? qv : null, p_unit_price: p, p_date: val('rad') || null, p_note: val('ran') || null});
+    const r = await once('add_retail_on_account', {p_trader: t.id, p_cylinders: kg ? null : qv, p_kg: kg ? qv : null, p_unit_price: p, p_date: val('rad') || null, p_note: val('ran') || null});
     toast(`انسجل ${fmt(r.total)} ${CURS[r.currency] || 'ل.س'} ✓`); const trs = await traders(true); S.c.trCur = trs.find(x => x.id === t.id); trSheet(); refreshBody(); }); };
 A.trRange = () => { S.c.trFrom = val('trFrom'); S.c.trTo = val('trTo'); trSheet(); };
 A.trEdit = () => { const t = S.c.trCur;
@@ -1039,7 +1077,7 @@ A.paySave = async b => {
   await busy(b, async () => {
     const ph = await uploadPic('pph', 'payments');
     const rt = $('#prtBox').hidden ? null : (nval('prt') || null);
-    const pr = await rpc('record_payment', {p_trader: Number(tid), p_amount: amt, p_method: m, p_account: acc, p_currency: cur, p_receipt_photo: ph, p_note: val('pn') || null, p_external_ref: val('pr') || null, p_date: val('pdt') || null, p_rate: rt});
+    const pr = await once('record_payment', {p_trader: Number(tid), p_amount: amt, p_method: m, p_account: acc, p_currency: cur, p_receipt_photo: ph, p_note: val('pn') || null, p_external_ref: val('pr') || null, p_date: val('pdt') || null, p_rate: rt});
     S.c.tr = null; const t = (await traders(true)).find(x => String(x.id) === tid);
     const conv = pr && pr.rate_pending ? `<div class="kv"><span>على حسابه</span><b><span class="pill o">بانتظار سعر الصرف</span></b></div>` : pr && acc === 'current' && pr.rate_used && pr.acct_value != null ? `<div class="kv"><span>انحسبت على حسابه</span><b>${fmt(pr.acct_value)} ${curOf(t) === 'USD' ? '$' : 'ل.س'}${pr.rate_is_temp ? ' (سعر مؤقت)' : ''}</b></div>` : '';
     const txt = `دفعة ${m === 'cash' ? 'نقدي' : 'شام كاش'} ${fmt(amt)}${cur === 'USD' ? '$' : cur === 'TRY' ? ' تركي' : ''}`;
@@ -1075,21 +1113,21 @@ A.expNew = () => {
 A.expSave = async b => { let t = val('et'); const a = nval('ea'); if (!a || isNaN(a)) return toast('اكتب المبلغ', 1);
   if (t === 'new' && !val('etn')) return toast('اكتب اسم النوع', 1);
   await busy(b, async () => {
-    if (t === 'new') { const r = await q(sb.from('expense_types').insert({plant_id: S.plant, name: val('etn')}).select('id').single()); t = r.id; }
+    if (t === 'new') { t = await insName('expense_types', val('etn')); }
     const ph = await uploadPic('eph', 'expenses');
-    await q(sb.from('expenses').insert({plant_id: S.plant, type_id: Number(t), amount: a, note: val('en') || null, receipt_photo: ph, expense_date: S.date}));
+    await insOnce('expenses', {plant_id: S.plant, type_id: Number(t), amount: a, note: val('en') || null, receipt_photo: ph, expense_date: S.date});
     closeSheet(true); toast('انحفظ ✓'); refreshBody(); }); };
 
 // ---------- الجرد (المحاسب) ----------
-A.dayClose = async b => {
-  if (!await ask(`هل أنت متأكد؟<br><span style="font-size:15px;font-weight:400">رح يتسكّر يوم ${S.date}، والذكاء الصناعي بيبعت لكل تاجر مطابقتو بغروبو. ما بتقدر تكبس الزر مرة تانية لهاليوم.</span>`, 'أكيد، سكّر اليوم')) return;
+A.dayClose = async b => { let nv = []; try { nv = (await q(sb.from('v_loads').select('*').eq('plant_id', S.plant).eq('load_date', S.date))).filter(nvLoad); } catch (_) {}
+  if (!await ask(`هل أنت متأكد؟<br><span style="font-size:15px;font-weight:400">رح يتسكّر يوم ${S.date}، والذكاء الصناعي بيبعت لكل تاجر مطابقتو بغروبو. ما بتقدر تكبس الزر مرة تانية لهاليوم.${nv.length ? `<br><br>⚠️ ${nv.length === 1 ? 'في فاتورة ما انبعتت' : `في ${nv.length} فواتير ما انبعتوا`}، ناقصها «تم التحقق»: ${nvTxt(nv)}. المبلغ محسوب بالمطابقة.` : ''}</span>`, 'أكيد، سكّر اليوم')) return;
   await busy(b, async () => { await rpc('close_day', {p_plant: S.plant, p_date: S.date}); toast('تسكّر اليوم ✓'); refreshBody(); }); };
 VIEW.acc.rep = async () => {
   const mode = S.c.repM || 'day';
   let h = `<div class="seg"><button class="${mode === 'day' ? 'on' : ''}" data-a="repM" data-v="day">خلصنا اليوم</button><button class="${mode === 'range' ? 'on' : ''}" data-a="repM" data-v="range">جرد فترة</button></div>`;
   if (mode === 'day') {
-    const [r, dcs] = await Promise.all([rpc('day_close', {p_plant: S.plant, p_date: S.date}),
-      q(sb.from('day_closes').select('*').eq('plant_id', S.plant).eq('close_date', S.date)), traders()]);
+    const [r, dcs, dls] = await Promise.all([rpc('day_close', {p_plant: S.plant, p_date: S.date}),
+      q(sb.from('day_closes').select('*').eq('plant_id', S.plant).eq('close_date', S.date)), q(sb.from('v_loads').select('*').eq('plant_id', S.plant).eq('load_date', S.date)), traders()]); S.c.dls = dls;
     const dc = dcs[0];
     const tkg = Number(r.total_kg ?? r.kg), rkg = Number(r.retail_kg || 0);
     const cyl = Math.round(tkg / 9.5);
@@ -1107,6 +1145,7 @@ VIEW.acc.rep = async () => {
       ${Object.keys(rbc).length ? `<div class="kpi"><span>مفرق</span><b style="font-size:16px">${Object.entries(rbc).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join('<br>')}</b>${r.retail_waiting ? `<small>${r.retail_waiting} لسا ما انقبض</small>` : ''}</div>` : ''}
       <div class="kpi"><span>مصاريف</span><b>${fmt(r.expenses)}</b></div></div>`;
     if (r.not_approved > 0) h += `<div class="banner">${r.not_approved} حمولة لسا ما انوافق عليها</div>`;
+    h += outBanner(dls);
     if (!dc) h += `<button class="btn a w" data-a="dayClose">✅ سكّر اليوم وابعت المطابقات</button>`;
     else h += `<button class="btn w sv" id="dcDone" disabled>✓ سكّر اليوم وابعت المطابقات</button><div class="card" id="dcBox"><div class="kv"><span>تسكّر اليوم</span><b>${hm(dc.closed_at)}</b></div>
       <div class="kv"><span>المطابقات</span><b>${dc.mutabaqat_sent_at ? `<span class="pill g">انبعتت ✓ ${hm(dc.mutabaqat_sent_at)}</span>` : '<span class="pill b">بانتظار الذكاء الصناعي يبعتها</span>'}</b></div>
@@ -1115,7 +1154,7 @@ VIEW.acc.rep = async () => {
     h += `<div class="sec"><span>مطابقة كل تاجر</span></div>`;
     (r.traders || []).forEach((t, i) => {
       const prev = Number(t.balance) - Number(t.bills) + Number(t.paid_today); const tu = t.currency === 'USD'; const bt = balTxt(t.balance, t.currency); const ds = tu ? '$' : '';
-      const tr = (S.c.tr || []).find(x => x.id === t.trader_id) || {}; const usd = Number(tr.old_usd_remaining || 0);
+      const tr = (S.c.tr || []).find(x => x.id === t.trader_id) || {}; const usd = Number(t.old_usd ?? (tr.old_usd_remaining || 0));
       const mb = v => { const x = balTxt(v, t.currency).t.replace(' $', ''); return x === 'صافي' ? '(0)صافي' : x; };
       const lines = [`مطابقة ${t.name} ${r.date}`, `~الرصيد السابق: ${mb(prev)}${mb(prev) === '(0)صافي' ? '' : ds}~`];
       const rets = t.retail || [], paidR = t.retail_paid || [];
@@ -1267,10 +1306,10 @@ A.gSave = async b => {
   if (!kg || isNaN(kg)) return toast('اكتب الكيلو', 1); if (amt == null || isNaN(amt)) return toast('اكتب المبلغ', 1);
   if (st === 'partial' && (!pp || isNaN(pp) || pp >= amt)) return toast('اكتب المبلغ المدفوع (أقل من الكلي)', 1);
   await busy(b, async () => {
-    if (s === 'new') { s = (await q(sb.from('gas_sources').insert({plant_id: S.plant, name: val('gsn')}).select('id').single())).id; }
-    const g = await q(sb.from('gas_purchases').insert({plant_id: S.plant, source_id: Number(s), purchase_date: val('gd') || todayStr(), tankers: tk || 0, kg, amount_due: amt, currency: segVal('gc'), note: val('gn') || null}).select('id').single());
+    if (s === 'new') { s = await insName('gas_sources', val('gsn')); }
+    const g = await insOnce('gas_purchases', {plant_id: S.plant, source_id: Number(s), purchase_date: val('gd') || todayStr(), tankers: tk || 0, kg, amount_due: amt, currency: segVal('gc'), note: val('gn') || null});
     if (st === 'paid' && amt > 0) await rpc('settle_gas_purchase', {p_purchase: g.id});
-    if (st === 'partial') await q(sb.from('gas_purchase_payments').insert({plant_id: S.plant, purchase_id: g.id, amount: pp, paid_on: val('gd') || todayStr()}));
+    if (st === 'partial') await insOnce('gas_purchase_payments', {plant_id: S.plant, purchase_id: g.id, amount: pp, paid_on: val('gd') || todayStr()});
     closeSheet(true); toast('انحفظت ✓'); refreshBody(); });
 };
 A.gOpen = async b => { const g = S.c.gp[b.dataset.id];
@@ -1285,7 +1324,7 @@ A.gOpen = async b => { const g = S.c.gp[b.dataset.id];
     <div class="btns"><button class="btn r s" data-a="gDel" data-id="${g.id}">🗑️ حذف الشحنة</button></div>`);
 };
 A.gPay = async b => { const a = nval('gpa'); const g = S.c.gp[b.dataset.id]; if (!a || isNaN(a)) return toast('اكتب المبلغ', 1); if (a > Number(g.owed)) return toast('أكتر من الباقي', 1);
-  await busy(b, async () => { await q(sb.from('gas_purchase_payments').insert({plant_id: S.plant, purchase_id: g.id, amount: a})); closeSheet(true); toast('انحفظت ✓'); refreshBody(); }); };
+  await busy(b, async () => { await insOnce('gas_purchase_payments', {plant_id: S.plant, purchase_id: g.id, amount: a}); closeSheet(true); toast('انحفظت ✓'); refreshBody(); }); };
 A.gSettle = async b => { if (!await ask('تأكيد: انسدّ كل المبلغ؟', 'إي')) return; await busy(b, async () => { await rpc('settle_gas_purchase', {p_purchase: Number(b.dataset.id)}); closeSheet(true); toast('تمام ✓'); refreshBody(); }); };
 A.gDel = async b => { if (!await ask('تحذف هالشحنة مع دفعاتها؟', 'احذف', 1)) return; await busy(b, async () => { await q(sb.from('gas_purchases').delete().eq('id', b.dataset.id)); closeSheet(true); toast('انحذفت'); refreshBody(); }); };
 

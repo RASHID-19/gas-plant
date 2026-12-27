@@ -1261,19 +1261,72 @@ A.pdfGo = () => {
 VIEW.mgr.rep = async () => {
   const to = S.c.mTo || todayStr(), from = S.c.mFrom || monthStart(to);
   const r = await rpc('report_full', {p_plant: S.plant, p_from: from, p_to: to});
+  r.stock = await gasStock(from, to);
   S.c.lastRep = {r, from, to, full: true};
-  return rangePick(from, to).replace(/data-a="rng"/g, 'data-a="mrng"').replace('data-a="rngGo"', 'data-a="mrngGo"') + profitBlock(r) + salesBlock(r) + purchBlock(r) + expBlock(r) + salBlock(r) + `<button class="btn l w" data-a="pdf">🖨️ تصدير كـ PDF</button>`;
+  return stockCard(r.stock) + rangePick(from, to).replace(/data-a="rng"/g, 'data-a="mrng"').replace('data-a="rngGo"', 'data-a="mrngGo"') + profitBlock(r) + salesBlock(r) + purchBlock(r) + expBlock(r) + salBlock(r) + `<button class="btn l w" data-a="pdf">🖨️ تصدير كـ PDF</button>`;
 };
 A.mrng = b => { A.rng(b); S.c.mFrom = S.c.rFrom; S.c.mTo = S.c.rTo; refreshBody(); };
 A.mrngGo = () => { if (val('rf') > val('rt')) return toast('التاريخ الأول لازم يكون قبل التاني', 1); S.c.mFrom = val('rf'); S.c.mTo = val('rt'); refreshBody(); };
 // بلا شراء الغاز أو الرواتب الرقم مو ربح، فما منسمّيه ربح (28/12)
 const uncTxt = r => Object.entries((r.retail || {}).uncounted || {}).filter(([, v]) => Number(v)).map(([c, v]) => `${fmt(v)} ${CUR[c]}`).join(' و');
+// الغاز يلي عنا = بداية 1/1/2027 + كل شحنة انشرت − كل كيلو طلع. بيكمّل من سنة لسنة وما بيتصفّر لحاله (رشيد 27/12)
+const dmy = d => { const [y, m, x] = d.split('-').map(Number); return `${x}/${m}/${y}`; };
+const nn = (v, plus) => `<bdi dir="ltr">${plus && Number(v) > 0 ? '+' : ''}${fmt(v)}</bdi>`;
+const dam = ts => new Date(ts).toLocaleDateString('en-CA', {timeZone: 'Asia/Damascus'});
+const gasStock = async (from, to) => { try { return S.c.stock = await rpc('gas_stock', {p_plant: S.plant, p_from: from || null, p_to: to || null}); } catch (_) { return null; } };
+function stockCard(k){
+  if (!k) return '';
+  if (!k.start_date) return `<div class="card" id="stk"><b>الغاز يلي عنا</b><p style="margin:4px 0 10px;color:var(--mut)">اكتب كم كيلو بالصهاريج، والبرنامج بيحسب لحاله كم ضل كل يوم.</p><button class="btn a w" data-a="stEdit">حط رقم البداية</button></div>`;
+  if (!k.started) return `<div class="card" id="stk"><b>الغاز يلي عنا</b><p style="margin:4px 0 10px">الحساب بيبلّش يوم ${dmy(k.start_date)} من ${fmt(k.start_kg)} كيلو.</p><button class="btn l s" data-a="stEdit">✏️ رقم البداية</button></div>`;
+  const n = Number(k.kg), neg = n < 0, y = k.year;
+  return `<div class="card" id="stk" style="text-align:center"><span style="color:var(--mut)">الغاز يلي عنا هلق (كغ)</span><div class="big" id="stkV" style="font-size:30px;color:${neg ? 'var(--r)' : 'var(--g)'}">${nn(n)}</div>
+    ${neg ? '<div class="card alert" style="margin:6px 0">الرقم تحت الصفر: يا في صهريج ما انكتب بـ«شراء الغاز»، يا الرقم بدو تصحيح.</div>' : ''}
+    <div style="text-align:right"><div class="kv"><span>كان عنا أول ${dmy(y.from)}</span><b>${nn(y.open)}</b></div><div class="kv"><span>+ اشترينا</span><b>${fmt(y.bought)}</b></div><div class="kv"><span>− طلع (حمولات ومفرق)</span><b>${fmt(y.out)}</b></div>
+    ${Number(y.late) ? `<div class="kv"><span>− حمولة من قبل البداية انوزنت بعدها</span><b>${fmt(y.late)}</b></div>` : ''}${Number(y.fixed) ? `<div class="kv"><span>فرق التصحيح</span><b>${nn(y.fixed, 1)}</b></div>` : ''}</div>
+    ${k.waiting ? `<small style="color:var(--mut);display:block;margin-top:6px">${k.waiting === 1 ? 'في حمولة' : k.waiting === 2 ? 'في حمولتين' : `في ${k.waiting} حمولات`} لسا بلا وزن مليان، ${k.waiting === 1 ? 'بتنطرح لما تنوزن' : 'بينطرحوا لما ينوزنوا'}.</small>` : ''}
+    <button class="btn l s" style="margin-top:8px" data-a="stFix">✏️ صحّح الرقم</button></div>`;
+}
+const countsBlock = k => k && k.counts && k.counts.length ? `<div class="sec"><span>تصحيحات الرقم</span></div>` + k.counts.map(c => `<div class="row stc"><div class="rb"><b>${nn(c.before)} ← ${fmt(c.kg)}</b><small>${dmy(dam(c.at))} ${hm(c.at)}${c.by ? ' · ' + esc(c.by) : ''}</small></div><div class="amt">${nn(c.diff, 1)}<small>${Number(c.diff) < 0 ? 'نقص' : Number(c.diff) > 0 ? 'زيادة' : 'بلا فرق'}</small></div></div>`).join('') : '';
+// بجرد الفترة: «ضل عنا آخر الفترة» من نفس الحساب بدل «فرق الغاز»، حتى ما يطلع رقمين مختلفين
+function gapTile(r){ const k = r.stock;
+  if (!k || !k.start_date) return `<div class="kpi ${Number(r.gas_gap_kg) < 0 ? 'r' : ''}"><span>فرق الغاز (كغ)</span><b>${fmt(r.gas_gap_kg)}</b></div>`;
+  const p = k.period; if (!p) return '';
+  return `<div class="kpi ${Number(p.close) < 0 ? 'r' : ''}" id="stkP"><span>ضل عنا آخر الفترة (كغ)</span><b>${nn(p.close)}</b><small style="display:block">كان عنا أول ${dmy(p.from)}: ${nn(p.open)}${Number(p.fixed) ? `<br>فرق التصحيح: ${nn(p.fixed, 1)}` : ''}</small></div>`; }
+// الربح من البداية وطالع: حق الغاز يلي طلع بس
+const gasPer = r => r.stock && r.stock.period;
+function costBlock(r){ const p = gasPer(r); if (!p) return ''; const w = [];
+  if (!Number(p.cost_kg) && !Number(p.lost_cost) && !Number(p.cost) || p.no_price) return '';   // بلا سعر: مكتوب فوق إنو ما انكتب شراء الغاز
+  if (Number(p.short_kg)) w.push(`طلع ${fmt(p.short_kg)} كيلو أكتر من الصهاريج المكتوبة. حقهم محسوب تقريباً، وبيتصلّح لما ينكتب الصهريج.`);
+  if (p.unpriced) w.push(`${p.unpriced === 1 ? 'في شحنة' : `في ${p.unpriced} شحنات`} بلا سعر بالسوري، محسوبة على سعر الغاز يلي قبلها.`);
+  return `<div class="card" id="gcb"><div class="kv"><span>حق الغاز يلي طلع</span><b>${fmt(p.cost)}</b></div>${Number(p.cost_kg) && Number(p.cost) ? `<div class="kv"><span>معدّل حق الكيلو</span><b>${fmt(Number(p.cost) / Number(p.cost_kg))}</b></div>` : ''}
+    ${Number(p.lost_cost) ? `<div class="kv"><span>${Number(p.lost_cost) > 0 ? 'حق نقص التصحيح' : 'رجع من تصحيح قبل'} (${fmt(Math.abs(p.lost_kg))} كغ)</span><b>${nn(p.lost_cost)}</b></div>` : ''}${w.map(t => `<div class="card warn" style="margin:8px 0 0">⚠️ ${t}</div>`).join('')}</div>`; }
+A.stFix = () => { const k = S.c.stock || {};
+  sheet(head('صحّح الرقم') + `<p>كم كيلو غاز بالصهاريج هلق؟ إذا فاضيين اكتب 0. أحسن وقت آخر النهار، بعد ما تنكتب كل الحمولات والمفرق.</p>
+    ${k.waiting ? `<div class="card alert" id="stW">${k.waiting === 1 ? 'في حمولة' : `في ${k.waiting} حمولات`} لسا بلا وزن مليان. وزّنها أول، وبعدين صحّح الرقم.</div>` : ''}
+    <label class="f"><span>الكيلو هلق</span><input class="i n" id="stn" inputmode="decimal" data-dec="1"></label><div id="stP"></div><button class="btn a w" data-a="stFixSave">حفظ</button>`);
+  $('#stn').addEventListener('input', () => setTimeout(() => { const v = nval('stn'), p = $('#stP'); if (p) p.innerHTML = v == null || isNaN(v) ? '' : `<div class="card"><div class="kv"><span>البرنامج بيقول</span><b>${nn(k.kg)}</b></div><div class="kv"><span><b>الفرق يلي بينكتب</b></span><b id="stD">${nn(Math.round((v - Number(k.kg)) * 10) / 10, 1)}</b></div></div>`; })); };
+A.stFixSave = async b => { const v = nval('stn'); if (v == null || isNaN(v)) return toast('اكتب كم كيلو، أو 0 إذا فاضيين', 1);
+  if (!await ask(`الغاز يلي عنا هلق ${fmt(v)} كيلو؟<br><span style="font-size:15px;font-weight:400">الأيام يلي قبل ما بيتغيّر فيها شي، والفرق بينكتب بصفحة شراء الغاز.</span>`, 'احفظ')) return;
+  await busy(b, async () => { const r = await rpc('set_gas_now', {p_plant: S.plant, p_kg: v}); closeSheet(true); toast(Number(r.diff) ? `انحفظ ✓ الفرق ${fmt(r.diff)} كيلو` : 'الرقم نفسه، ما في فرق ✓'); refreshBody(); }); };
+A.stEdit = () => { const k = S.c.stock || {}; const t = todayStr();
+  sheet(head('رقم البداية') + `<p>كم كيلو غاز بالصهاريج أول هاليوم، قبل أول حمولة. إذا فاضيين اكتب 0.</p>
+    <label class="f"><span>التاريخ</span><input type="date" class="i" id="std" value="${k.start_date || t}" min="2026-12-01" max="${addDays(t, 60)}"></label>
+    <label class="f"><span>الكيلو</span><input class="i n" id="stk1" inputmode="decimal" data-dec="1" value="${k.start_date ? fmt(k.start_kg) : ''}"></label>
+    <div id="stP"></div><button class="btn a w" data-a="stSave">حفظ</button>`);
+  let base = null, tok = 0;
+  const show = () => { const v = nval('stk1'); const p = $('#stP'); if (!p) return; S.c.stNow = base && base.started && v != null && !isNaN(v) ? v + Number(base.kg) : null;
+    p.innerHTML = S.c.stNow != null ? `<div class="card"><div class="kv"><span>من هداك اليوم: اشترينا / طلع</span><b>${fmt(base.bought)} / ${fmt(base.out)}</b></div><div class="kv"><span><b>هيك بيطلع الغاز يلي عنا هلق</b></span><b id="stNow" style="color:${S.c.stNow < 0 ? 'var(--r)' : 'var(--g)'}">${nn(S.c.stNow)}</b></div></div>` : ''; };
+  const load = async () => { const d = val('std'), my = ++tok; base = null; show(); if (!d) return; try { const x = await rpc('gas_stock', {p_plant: S.plant, p_try: d}); if (my === tok) { base = x; show(); } } catch (_) {} };
+  $('#std').addEventListener('change', load); $('#stk1').addEventListener('input', () => setTimeout(show)); load(); };
+A.stSave = async b => { const d = val('std'), v = nval('stk1'); if (!d) return toast('اختار التاريخ', 1); if (v == null || isNaN(v)) return toast('اكتب كم كيلو، أو 0 إذا فاضيين', 1);
+  if (!await ask(`البداية يوم ${dmy(d)} من ${fmt(v)} كيلو؟${S.c.stNow != null ? `<br><span style="font-size:15px;font-weight:400">هيك بيصير الغاز يلي عنا هلق ${fmt(S.c.stNow)} كيلو.</span>` : ''}`, 'احفظ')) return;
+  await busy(b, async () => { await rpc('set_gas_start', {p_plant: S.plant, p_date: d, p_kg: v}); closeSheet(true); toast('انحفظ ✓'); refreshBody(); }); };
 function profitBlock(r){
-  const np = Number(r.net_profit), buy = Number((r.purchases || {}).count) > 0, sal = Number(r.salaries) > 0, miss = [...(buy ? [] : ['شراء الغاز']), ...(sal ? [] : ['الرواتب'])], unc = uncTxt(r);
-  return `<div class="card" style="text-align:center" id="npC"><span style="color:var(--mut)">${miss.length ? 'المبيع ناقص يلي انكتب من المصاريف (ل.س)' : 'صافي الربح (ل.س)'}</span><div class="big" style="font-size:30px;color:${np < 0 ? 'var(--r)' : miss.length ? 'inherit' : 'var(--g)'}">${fmt(np)}</div>
-    <small style="color:var(--mut)">${miss.length ? `هاد مو الربح. ما انكتب بهالفترة: ${miss.join('، ')}.` : 'المبيع − شراء الغاز − المصاريف − الرواتب'}</small>${unc ? `<br><small style="color:var(--mut)">مو محسوب فيه مفرق ${unc}.</small>` : ''}</div>
-    <div class="kpis"><div class="kpi"><span>غاز بعنا (كغ)</span><b>${fmt(r.gas_kg_sold)}</b></div>${buy ? `<div class="kpi"><span>غاز اشترينا (كغ)</span><b>${fmt(r.gas_kg_bought)}</b></div>
-    <div class="kpi ${Number(r.gas_gap_kg) < 0 ? 'r' : ''}"><span>فرق الغاز (كغ)</span><b>${fmt(r.gas_gap_kg)}</b></div>` : ''}${Number(r.old_usd_outstanding) > 0 ? `<div class="kpi o"><span>دولار قديم لسا لنا</span><b>${fmt(r.old_usd_outstanding)} $</b></div>` : ''}</div>`;
+  const np = Number(r.net_profit), buy = Number((r.purchases || {}).count) > 0, gp = gasPer(r), gasOk = gp ? !(gp.no_price && Number(gp.cost_kg)) : buy, sal = Number(r.salaries) > 0, miss = [...(gasOk ? [] : ['شراء الغاز']), ...(sal ? [] : ['الرواتب'])], unc = uncTxt(r);
+  return `<div class="card" style="text-align:center" id="npC"><span style="color:var(--mut)">${miss.length ? 'المبيع ناقص يلي انكتب من المصاريف (ل.س)' : 'صافي الربح (ل.س)'}</span><div class="big" style="font-size:30px;color:${np < 0 ? 'var(--r)' : miss.length || (gp && Number(gp.short_kg)) ? 'inherit' : 'var(--g)'}">${fmt(np)}</div>
+    <small style="color:var(--mut)">${miss.length ? `هاد مو الربح. ما انكتب بهالفترة: ${miss.join('، ')}.` : `المبيع − ${gp ? 'حق الغاز يلي طلع' : 'شراء الغاز'} − المصاريف − الرواتب`}</small>${unc ? `<br><small style="color:var(--mut)">مو محسوب فيه مفرق ${unc}.</small>` : ''}</div>${costBlock(r)}
+    <div class="kpis"><div class="kpi"><span>غاز بعنا (كغ)</span><b>${fmt(r.gas_kg_sold)}</b></div>${buy || gp ? `<div class="kpi"><span>غاز اشترينا (كغ)</span><b>${fmt(r.gas_kg_bought)}</b></div>
+    ${gapTile(r)}` : ''}${Number(r.old_usd_outstanding) > 0 ? `<div class="kpi o"><span>دولار قديم لسا لنا</span><b>${fmt(r.old_usd_outstanding)} $</b></div>` : ''}</div>`;
 }
 function purchBlock(r){ const p = r.purchases;
   return `<div class="sec"><span>شراء الغاز</span></div><div class="card"><div class="kv"><span>صهاريج / مرات</span><b>${fmt(p.tankers)} / ${fmt(p.count)}</b></div><div class="kv"><span>كيلو</span><b>${fmt(p.kg)}</b></div>
@@ -1288,17 +1341,17 @@ VIEW.mgr.gas = async () => {
   const to = S.c.gTo || todayStr(), from = S.c.gFrom || monthStart(to);
   const [rows, srcs] = await Promise.all([q(sb.from('v_gas_purchases').select('*').eq('plant_id', S.plant).gte('purchase_date', from).lte('purchase_date', to).order('purchase_date', {ascending: false})),
     q(sb.from('gas_sources').select('*').eq('plant_id', S.plant).order('name'))]);
-  S.c.gp = {}; rows.forEach(g => S.c.gp[g.id] = g); S.c.gs = srcs;
+  S.c.gp = {}; rows.forEach(g => S.c.gp[g.id] = g); S.c.gs = srcs; const stk = await gasStock();
   const f = S.c.gF || 'all'; const list = f === 'all' ? rows : rows.filter(g => f === 'owed' ? g.status !== 'paid' : g.status === 'paid');
   const sum = k => rows.reduce((s, g) => s + Number(g[k] || 0), 0);
   const GS = {paid: ['مدفوع', 'g'], partial: ['مدفوع جزئياً', 'o'], unpaid: ['غير مدفوع', 'r']};
-  return rangePick(from, to).replace(/data-a="rng"/g, 'data-a="grng"').replace('data-a="rngGo"', 'data-a="grngGo"') +
+  return stockCard(stk) + rangePick(from, to).replace(/data-a="rng"/g, 'data-a="grng"').replace('data-a="rngGo"', 'data-a="grngGo"') +
     `<div class="kpis"><div class="kpi"><span>كيلو اشترينا</span><b>${fmt(sum('kg'))}</b></div><div class="kpi"><span>صهاريج</span><b>${fmt(sum('tankers'))}</b></div>
     <div class="kpi g"><span>دفعنا</span><b>${fmt(sum('paid'))}</b></div><div class="kpi r"><span>علينا</span><b>${fmt(sum('owed'))}</b></div></div>
     <div class="chips">${[['all', 'الكل'], ['owed', 'علينا'], ['paid', 'مدفوع']].map(([k, t]) => `<button class="${f === k ? 'on' : ''}" data-a="gF" data-v="${k}">${t}</button>`).join('')}</div>
     <button class="btn a w" data-a="gNew" style="margin-bottom:12px">➕ شحنة غاز</button>` +
     (list.map(g => `<button class="row ${g.status === 'paid' ? 'done' : ''}" data-a="gOpen" data-id="${g.id}"><div class="rb"><b>${esc(g.source_name)}</b><small>${g.purchase_date} · ${g.tankers} صهريج · ${fmt(g.kg)} كغ</small></div>
-      <div class="amt">${fmt(g.amount_due)} ${CURS[g.currency]}<span class="pill ${GS[g.status][1]}" style="display:block;margin-top:2px">${g.status === 'partial' ? 'باقي ' + fmt(g.owed) : GS[g.status][0]}</span></div></button>`).join('') || '<div class="empty">ما في شحنات بهالفترة</div>');
+      <div class="amt">${fmt(g.amount_due)} ${CURS[g.currency]}<span class="pill ${GS[g.status][1]}" style="display:block;margin-top:2px">${g.status === 'partial' ? 'باقي ' + fmt(g.owed) : GS[g.status][0]}</span></div></button>`).join('') || '<div class="empty">ما في شحنات بهالفترة</div>') + countsBlock(stk);
 };
 A.grng = b => { A.rng(b); S.c.gFrom = S.c.rFrom; S.c.gTo = S.c.rTo; refreshBody(); };
 A.grngGo = () => { S.c.gFrom = val('rf'); S.c.gTo = val('rt'); refreshBody(); };
@@ -1306,7 +1359,7 @@ A.gF = b => { S.c.gF = b.dataset.v; refreshBody(); };
 A.gNew = () => {
   sheet(head('شحنة غاز جديدة') + `<label class="f"><span>من وين (المصدر)</span><select class="i" id="gs">${S.c.gs.map(s => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}<option value="new" ${S.c.gs.length ? '' : 'selected'}>➕ مصدر جديد</option></select></label>
     <label class="f" id="gsnB" ${S.c.gs.length ? 'hidden' : ''}><span>اسم المصدر</span><input class="i" id="gsn"></label>
-    <label class="f"><span>التاريخ</span><input type="date" class="i" id="gd" value="${todayStr()}" max="${todayStr()}"></label>
+    <label class="f"><span>التاريخ</span><input type="date" class="i" id="gd" value="${todayStr()}" max="${todayStr()}"></label><small id="gdN" style="color:var(--mut);display:block;margin:-6px 4px 10px" hidden></small>
     <div class="kpis" style="margin:0"><label class="f"><span>عدد الصهاريج</span><input class="i n" id="gt" inputmode="numeric" data-int="1" value="1"></label>
     <label class="f"><span>الكيلو</span><input class="i n" id="gk" inputmode="decimal" data-dec="1"></label></div>
     <label class="f"><span>المبلغ الكلي (ل.س)</span><input class="i n" id="ga" inputmode="decimal" data-dec="1"></label>
@@ -1315,6 +1368,10 @@ A.gNew = () => {
     <label class="f"><span>ملاحظة</span><input class="i" id="gn"></label>
     <button class="btn a w" data-a="gSave">حفظ</button>`);
   $('#gs').addEventListener('change', e => { $('#gsnB').hidden = e.target.value !== 'new'; });
+  const old = () => { const k = S.c.stock || {}, n = $('#gdN'), d = val('gd'), c = (k.counts || [])[0], cd = c && dam(c.at); let m = '';
+    if (k.started && d) m = d < k.start_date ? `هالشحنة من قبل ${dmy(k.start_date)}، ما بتنزاد على «الغاز يلي عنا».` : c && d < cd ? `في تصحيح للرقم يوم ${dmy(cd)} بعد هالشحنة. «الغاز يلي عنا» ما بيتغيّر، وفرق التصحيح بينحسب من جديد.` : c && d === cd ? `انعمل تصحيح للرقم بهاليوم الساعة ${hm(c.at)}. إذا الصهريج وصل قبله، صحّح الرقم مرة تانية بعد الحفظ.` : '';
+    n.hidden = !m; n.textContent = m; };
+  $('#gd').addEventListener('change', old); old();
 };
 A.gPaySt = b => { A.segPick(b); $('#gppB').hidden = b.dataset.v !== 'partial'; };
 A.gSave = async b => {
@@ -1378,7 +1435,7 @@ VIEW.mgr.set = async () => {
     sb.rpc('plant_developer_ids', {p_plant: S.plant}).then(r => (r.data || []).map(x => typeof x === 'string' ? x : Object.values(x)[0]), () => [])]);
   const devs = new Set(devIds);
   const s = st[0] || {}; const RN = {qabban: 'القبّان', accountant: 'المحاسب', manager: 'المدير', ai_agent: 'البوت', platform_admin: 'رشيد'};
-  const TN = {loads: 'حمولة', payments: 'دفعة', traders: 'تاجر', expenses: 'مصروف', retail_sales: 'مفرق', employees: 'موظف', gas_purchases: 'شحنة غاز', exchange_rates: 'سعر صرف', plant_settings: 'إعدادات', drivers: 'شوفير', retail_buyers: 'زبون مفرق', expense_types: 'نوع مصروف', gas_purchase_payments: 'دفعة شراء غاز', gas_sources: 'مصدر غاز', job_titles: 'وظيفة', plant_members: 'حساب', plants: 'المعمل', bill_rules: 'قاعدة التدوير'};
+  const TN = {loads: 'حمولة', payments: 'دفعة', traders: 'تاجر', expenses: 'مصروف', retail_sales: 'مفرق', employees: 'موظف', gas_purchases: 'شحنة غاز', gas_starts: 'رقم بداية الغاز', gas_counts: 'تصحيح الغاز', exchange_rates: 'سعر صرف', plant_settings: 'إعدادات', drivers: 'شوفير', retail_buyers: 'زبون مفرق', expense_types: 'نوع مصروف', gas_purchase_payments: 'دفعة شراء غاز', gas_sources: 'مصدر غاز', job_titles: 'وظيفة', plant_members: 'حساب', plants: 'المعمل', bill_rules: 'قاعدة التدوير'};
   let h = `<div class="sec"><span>صلاحيات الموظفين</span></div><div class="card">${SETS.map(([k, t]) => `<div class="sw"><span>${t}</span><input type="checkbox" data-set="${k}" ${s[k] ? 'checked' : ''}></div>`).join('')}
     <div class="sw"><span>كيلو الجرة</span><input class="i n" style="width:90px" id="kgc" data-dec="1" value="${fmt(s.kg_per_cylinder)}"></div>
     <div class="sw"><span>كم جرة فرق مسموح قبل التنبيه ⚠️</span><input class="i n" style="width:90px" id="mtol" data-dec="1" value="${fmt(s.mismatch_tolerance_cylinders)}"></div>
@@ -1387,7 +1444,7 @@ VIEW.mgr.set = async () => {
     <div class="sec"><span>الحسابات</span></div><div class="card">${mems.map(m => `<div class="kv"><span>${esc(m.display_name || '')}</span><b>${devs.has(m.user_id) ? 'مطوّر السيستم' : (RN[m.role] || m.role)}${m.active ? '' : ' (موقوف)'}</b></div>`).join('')}
     <small style="color:var(--mut)">لإضافة حساب أو تغيير كلمة سر، احكي مع رشيد.</small></div>
     <div class="sec"><span>سجل التعديلات (آخر 30)</span></div>` +
-    (log.map(l => `<div class="row"><div class="rb"><b>${l.action === 'REOPEN' ? 'فتح يوم مسكّر' : l.action === 'RESEND' ? 'إعادة إرسال المطابقات ليوم' : (l.action === 'DELETE' ? 'حذف' : 'تعديل') + ' ' + (TN[l.table_name] || l.table_name)} ${l.table_name === 'day_closes' ? '' : '#'}${esc(l.row_id)}</b><small>${new Date(l.at).toLocaleString('en-GB', {timeZone: 'Asia/Damascus'})} · ${RN[l.actor_role] || l.actor_role || 'السيستم'}</small>
+    (log.map(l => `<div class="row"><div class="rb"><b>${l.action === 'REOPEN' ? 'فتح يوم مسكّر' : l.action === 'RESEND' ? 'إعادة إرسال المطابقات ليوم' : (l.action === 'DELETE' ? 'حذف' : 'تعديل') + ' ' + (TN[l.table_name] || l.table_name)} ${l.table_name === 'gas_starts' ? '' : (l.table_name === 'day_closes' ? '' : '#') + esc(l.row_id)}</b><small>${new Date(l.at).toLocaleString('en-GB', {timeZone: 'Asia/Damascus'})} · ${RN[l.actor_role] || l.actor_role || 'السيستم'}</small>
       <small>${esc(l.table_name === 'day_closes' ? ((l.after && l.after.note) || '') : diffTxt(l.before, l.after))}</small></div></div>`).join('') || '<div class="empty">ما في تعديلات</div>');
   if (S.admin) {
     const plants = await q(sb.from('plants').select('*').order('created_at'));

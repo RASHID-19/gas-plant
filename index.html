@@ -133,6 +133,9 @@ const NF = new Intl.NumberFormat('en-US', {maximumFractionDigits: 2});
 function fmt(n, d){ if (n === null || n === undefined || n === '') return '–'; n = Number(n); if (!Number.isFinite(n)) return '–';
   return d == null ? NF.format(n) : new Intl.NumberFormat('en-US', {minimumFractionDigits: d, maximumFractionDigits: d}).format(n); }
 const roundBill = v => Math.round(Math.round(v) / 100) * 100;   // same rule as the database (since 9/12)
+// قاعدة التدوير من القاعدة (bill_rules، 27/12). إذا الجدول مو موجود: 50 وبلا حسم تلقائي.
+const billRule = async d => { try { const r = (await q(sb.from('bill_rules').select('from_date,round_from').eq('plant_id', S.plant).lte('from_date', d).order('from_date', {ascending: false}).limit(1)))[0]; return r ? r.round_from : 50; } catch (_) { return 50; } };
+const roundFrom = (v, f) => { const r = Math.round(v); return Math.floor(r / 100) * 100 + (r % 100 >= f ? 100 : 0); };
 const rbc = (v, c) => c === 'USD' ? Math.round(v * 100) / 100 : roundBill(v);   // $ bills: to the cent
 const curOf = x => (x && x.currency === 'USD') ? 'USD' : 'SYP';
 const PCUR = {SYP: 'ل.س', USD: '$', TRY: 'تركي'};
@@ -754,12 +757,12 @@ function aLoadSheet(l){
     ${l.bill != null ? `<div class="kv"><span>الفاتورة</span><b class="big">${fmt(l.bill)}${cTag(l.currency)}</b></div>${Number(l.discount) ? `<div class="kv"><span>حسم</span><b>${fmt(l.discount)}</b></div>` : ''}
       <div class="kv"><span>مدفوع منها</span><b>${fmt(l.paid)}</b></div><div class="kv"><span>باقي</span><b>${fmt(l.remaining)}${cTag(l.currency)}</b></div>` : ''}</div>`;
   if (l.ai_flag) h += `<div class="card bad"><b>🔴 الذكاء الصناعي ما بعت الفاتورة</b><div>${esc(l.ai_flag)}</div><small>شيّك عليها، وإذا كلشي تمام اكبس تم التحقق.</small></div>`;
-  if (l.needs_resend) h += `<div class="card warn">انعدّلت الحمولة بعد ما انبعتت الفاتورة. الذكاء الصناعي بيمحي القديمة وبيبعت الجديدة بأول تشييك، أو ابعتها إنت وكبس "انبعت التصحيح".</div>`;
+  if (l.needs_resend) h += `<div class="card warn">انعدّلت الحمولة بعد ما انبعتت الفاتورة. الجديدة بتنبعت لحالها، وإذا ما انبعتت ابعتها إنت وكبس "انبعت التصحيح".</div>`;
   if (l.count_mismatch) h += `<div class="card warn">⚠️ الوزن بيطلع <b>${fmt(net / l.kg_per_cylinder, 1)}</b> جرة بس المكتوب <b>${l.full_count}</b> جرة مليانة. تأكد من الوزن.</div>`;
   h += `<div class="btns">${l.empty_photo ? `<button class="btn l" data-a="pic" data-p="${esc(l.empty_photo)}" data-t="صورة الفارغ">📷 الفارغ</button>` : ''}${l.full_photo ? `<button class="btn l" data-a="pic" data-p="${esc(l.full_photo)}" data-t="صورة المليان">📷 المليان</button>` : ''}</div>`;
   if (l.status === 'not_approved') {
     const raw = net / l.kg_per_cylinder * l.trader_price;
-    h += `<div class="card" style="margin-top:10px"><div class="kv"><span>المبلغ (${curOf(l) === 'USD' ? fmt(raw, 4) + ' $' : fmt(raw, 0) + ' مدوّر'})</span><b id="bp">${fmt(rbc(raw, l.currency))}${cTag(l.currency)}</b></div>
+    h += `<div class="card" style="margin-top:10px"><div class="kv"><span>المبلغ (${curOf(l) === 'USD' ? fmt(raw, 4) + ' $' : fmt(raw, 0) + ' مدوّر'})</span><b id="bp">${fmt(l.bill_preview != null ? l.bill_preview : rbc(raw, l.currency))}${cTag(l.currency)}</b></div>
       <label class="f" style="margin-top:8px"><span>حسم (إذا في)</span><input class="i n" id="disc" inputmode="decimal" placeholder="0"></label></div>
       <button class="btn g w" data-a="approve" data-id="${l.id}">موافق ✓ وجهّز الفاتورة</button>`;
   } else if (l.approved_at && !l.bill_sent_at) {
@@ -778,7 +781,8 @@ function aLoadSheet(l){
     : `<button class="btn w" data-a="verify" data-id="${l.id}">✔️ تم التحقق</button>`;
   if (isMgr()) h += `<div class="btns"><button class="btn l" data-a="fixLoad" data-id="${l.id}">✏️ تصحيح (المدير)</button><button class="btn r" data-a="delLoad" data-id="${l.id}">🗑️ حذف</button></div>`;
   sheet(h);
-  const di = $('#disc'); if (di) di.addEventListener('input', () => { const raw = net / l.kg_per_cylinder * l.trader_price; $('#bp').textContent = fmt(Math.max(0, rbc(raw, l.currency) - (nval('disc') || 0))) + cTag(l.currency); });
+  const di = $('#disc'); if (di) { let f = 50; billRule(l.load_date).then(x => { f = x; });
+    di.addEventListener('input', () => { const raw = net / l.kg_per_cylinder * l.trader_price, d = nval('disc') || 0; $('#bp').textContent = fmt(!d && l.bill_preview != null ? l.bill_preview : Math.max(0, (l.currency === 'USD' ? rbc(raw, 'USD') : roundFrom(raw, f)) - d)) + cTag(l.currency); }); }
 }
 A.approve = async b => { const l = S.c.al[b.dataset.id]; const d = nval('disc') || 0; if (isNaN(d)) return toast('الحسم غلط', 1);
   await busy(b, async () => { await rpc('approve_load', {p_load: l.id, p_discount: d});

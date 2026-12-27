@@ -1378,7 +1378,7 @@ VIEW.mgr.set = async () => {
     sb.rpc('plant_developer_ids', {p_plant: S.plant}).then(r => (r.data || []).map(x => typeof x === 'string' ? x : Object.values(x)[0]), () => [])]);
   const devs = new Set(devIds);
   const s = st[0] || {}; const RN = {qabban: 'القبّان', accountant: 'المحاسب', manager: 'المدير', ai_agent: 'البوت', platform_admin: 'رشيد'};
-  const TN = {loads: 'حمولة', payments: 'دفعة', traders: 'تاجر', expenses: 'مصروف', retail_sales: 'مفرق', employees: 'موظف', gas_purchases: 'شحنة غاز', exchange_rates: 'سعر صرف', plant_settings: 'إعدادات'};
+  const TN = {loads: 'حمولة', payments: 'دفعة', traders: 'تاجر', expenses: 'مصروف', retail_sales: 'مفرق', employees: 'موظف', gas_purchases: 'شحنة غاز', exchange_rates: 'سعر صرف', plant_settings: 'إعدادات', drivers: 'شوفير', retail_buyers: 'زبون مفرق', expense_types: 'نوع مصروف', gas_purchase_payments: 'دفعة شراء غاز', gas_sources: 'مصدر غاز', job_titles: 'وظيفة', plant_members: 'حساب', plants: 'المعمل', bill_rules: 'قاعدة التدوير'};
   let h = `<div class="sec"><span>صلاحيات الموظفين</span></div><div class="card">${SETS.map(([k, t]) => `<div class="sw"><span>${t}</span><input type="checkbox" data-set="${k}" ${s[k] ? 'checked' : ''}></div>`).join('')}
     <div class="sw"><span>كيلو الجرة</span><input class="i n" style="width:90px" id="kgc" data-dec="1" value="${fmt(s.kg_per_cylinder)}"></div>
     <div class="sw"><span>كم جرة فرق مسموح قبل التنبيه ⚠️</span><input class="i n" style="width:90px" id="mtol" data-dec="1" value="${fmt(s.mismatch_tolerance_cylinders)}"></div>

@@ -454,8 +454,31 @@ function qView(l){
     ${l.status === 'waiting_price' ? '<div class="kv"><span>السعر</span><b>المحاسب لسا ما حدد سعر هالتاجر</b></div>' : ''}
     ${l.status === 'cash_paid' ? `<div class="kv"><span>القبض</span><b>مقبوض ✓ ${hm(l.cash_collected_at)}</b></div>` : ''}</div>
     <div class="btns">${l.empty_photo ? `<button class="btn l" data-a="pic" data-p="${esc(l.empty_photo)}" data-t="صورة الفارغ">📷 الفارغ</button>` : ''}${l.full_photo ? `<button class="btn l" data-a="pic" data-p="${esc(l.full_photo)}" data-t="صورة المليان">📷 المليان</button>` : ''}</div>
-    <p style="color:var(--mut);font-size:13px">الحمولة مقفولة. أي تصحيح بيعمله المدير.</p>`);
+    ${qFixBtn(l) || '<p style="color:var(--mut);font-size:13px">الحمولة مقفولة. أي تصحيح بيعمله المدير.</p>'}`);
 }
+// أبو عمار بيصحّح الفارغ والقائم والعدد بس (محمد 29/12). الحمولة يلي انقبض حقها أو تسكّر يومها بتضل للمدير.
+const qFixBtn = l => S.role === 'qabban' && !l.cash_collected_at && l.status !== 'cash_paid' && (!l.full_weight || l.load_date === todayStr())
+  ? `<button class="btn l w" data-a="qFix" data-id="${l.id}" style="margin-top:10px">✏️ في رقم غلط؟ صحّحه</button>` : '';
+A.qFix = async b => { const l = S.c.ql[b.dataset.id]; if (!l) return;
+  await busy(b, async () => { const why = await rpc('qabban_edit_check', {p_load: l.id}); if (why) return toast(why, 1); setTimeout(() => qFixSheet(l), 0); }); };
+function qFixSheet(l){
+  sheet(head('تصحيح: ' + esc(l.trader_name)) + `<p style="color:var(--mut);font-size:14px">غيّر الرقم الغلط بس. بينكتب شو كان وشو صار، والمدير بيشوفه.</p>
+    <div class="kpis" style="margin:0"><label class="f"><span>جرات فاضية</span><input class="i n" id="zec" inputmode="numeric" data-int="1" value="${l.empty_count}"></label>
+    <label class="f"><span>جرات مليانة</span><input class="i n" id="zfc" inputmode="numeric" data-int="1" value="${l.full_count}"></label></div>
+    <label class="f"><span>الوزن الفاضي (كغ)</span><input class="i n" id="zew" inputmode="decimal" data-dec="1" autocomplete="off" value="${fmt(l.empty_weight)}"></label>
+    ${l.full_weight ? `<label class="f"><span>الوزن المليان (كغ)</span><input class="i n" id="zfw" inputmode="decimal" data-dec="1" autocomplete="off" value="${fmt(l.full_weight)}"></label><div id="zH"></div>` : ''}
+    <button class="btn a w" data-a="qFixSave" data-id="${l.id}">حفظ التصحيح</button>`);
+  if (l.full_weight) { const hint = () => { const n = (nval('zfw') || 0) - (nval('zew') || 0); $('#zH').innerHTML = n > 0 ? `<div class="card">الصافي: <b>${fmt(n)} كغ</b> ≈ <b>${fmt(n / 9.5, 1)}</b> جرة</div>` : '<div class="card alert">الوزن المليان لازم يكون أكبر من الفاضي</div>'; };
+    $('#zew').addEventListener('input', hint); $('#zfw').addEventListener('input', hint); hint(); }
+}
+A.qFixSave = async b => { const l = S.c.ql[b.dataset.id];
+  const F = [['zew', 'empty_weight', 'الوزن الفاضي'], ['zfw', 'full_weight', 'الوزن المليان'], ['zec', 'empty_count', 'الجرات الفاضية'], ['zfc', 'full_count', 'الجرات المليانة']].filter(f => $('#' + f[0]));
+  const v = {}; for (const [id, k, n] of F) { const x = nval(id); if (x == null || isNaN(x) || x < 0 || (/weight/.test(k) && !x)) return toast(`اكتب ${n} صح`, 1); v[k] = x; }
+  if (v.full_weight != null && v.full_weight <= v.empty_weight) return toast('الوزن المليان لازم يكون أكبر من الفاضي', 1);
+  const ch = F.filter(f => v[f[1]] !== Number(l[f[1]])); if (!ch.length) return toast('ما غيّرت شي', 1);
+  if (!await ask(ch.map(([, k, n]) => `${n}: من ${fmt(l[k])} لـ ${fmt(v[k])}`).join('<br>'), 'صحّح')) return;
+  await busy(b, async () => { const a = {p_load: l.id, p_seen: {empty_weight: l.empty_weight, full_weight: l.full_weight, empty_count: l.empty_count, full_count: l.full_count}}; ch.forEach(f => a['p_' + f[1]] = v[f[1]]);
+    const r = await again(() => rpc('qabban_edit_load', a)); closeSheet(true); toast(r.review ? 'انحفظ ✓ المدير بيتحقق منها' : 'انحفظ التصحيح ✓'); refreshBody(); }); };
 function qFull(l){
   sheet(head('الوزن المليان: ' + esc(l.trader_name)) + `<div class="card"><div class="kv"><span>الشوفير</span><b>${esc(l.driver_name || '–')}</b></div>
     <div class="kv"><span>الوزن الفاضي</span><b>${fmt(l.empty_weight)} كغ</b></div><div class="kv"><span>الجرات الفاضية</span><b>${l.empty_count}</b></div></div>
@@ -463,7 +486,7 @@ function qFull(l){
     <label class="f"><span>عدد الجرات المليانة</span><input class="i n" id="fc" inputmode="numeric" data-int="1" value="${l.full_count || ''}" placeholder="0"></label>
     ${photoField('fph', 'صورة القبان (مليان)')}
     <div id="fwHint"></div>
-    <button class="btn a w" data-a="qFullSave" data-id="${l.id}">حفظ الوزن المليان</button>`);
+    <button class="btn a w" data-a="qFullSave" data-id="${l.id}">حفظ الوزن المليان</button>${qFixBtn(l)}`);
   $('#fw').addEventListener('input', () => { const w = nval('fw'); const n = w ? w - l.empty_weight : 0;
     $('#fwHint').innerHTML = w && n > 0 ? `<div class="card">الصافي: <b>${fmt(n)} كغ</b> ≈ <b>${fmt(n / 9.5, 1)}</b> جرة</div>` : (w ? '<div class="card alert">الوزن المليان لازم يكون أكبر من الفاضي</div>' : ''); });
 }
@@ -491,7 +514,7 @@ function qCash(l){
     <div class="kv"><span>المجموع المطلوب</span><b class="big">${fmt(l.cash_total_due)}</b></div></div>
     <div class="btns"><button class="btn g" data-a="qCollect" data-id="${l.id}" data-all="1">قبضت الكل</button><button class="btn l" data-a="qPart">قبضت مبلغ</button></div>
     <div id="partBox" hidden><label class="f" style="margin-top:12px"><span>شقد قبضت؟ (ل.س)</span><input class="i n" id="cp" inputmode="decimal"></label>
-    <button class="btn a w" data-a="qCollect" data-id="${l.id}">سجّل المبلغ</button><p style="color:var(--mut);font-size:13px">الباقي بينكتب دين عليه وبيطلعلك بالحمولة الجاية.</p></div>`);
+    <button class="btn a w" data-a="qCollect" data-id="${l.id}">سجّل المبلغ</button><p style="color:var(--mut);font-size:13px">الباقي بينكتب دين عليه وبيطلعلك بالحمولة الجاية.</p></div>${qFixBtn(l)}`);
 }
 A.qPart = () => { $('#partBox').hidden = false; $('#cp').focus(); };
 A.qCollect = async (b) => {
@@ -642,7 +665,7 @@ VIEW.acc.loads = async () => {
     traders(true)]);
   const noPrice = await q(sb.from('retail_sales').select('*').eq('plant_id', S.plant).eq('total', 0).order('sold_at'));
   let noRate = []; try { noRate = await q(sb.from('payments').select('*').eq('plant_id', S.plant).eq('rate_pending', true).order('paid_at')); } catch (_) {}
-  S.c.al = {}; loads.forEach(l => S.c.al[l.id] = l);
+  S.c.al = {}; loads.forEach(l => S.c.al[l.id] = l); await withFix(loads);
   const pend = trs.filter(t => t.pending_price && t.active);
   const kg = await dayKg(d, loads);
   const sumC = (c, f) => loads.filter(l => curOf(l) === c).reduce((s, l) => s + f(l), 0);
@@ -745,16 +768,22 @@ A.retPriceSave = async b => { const p = nval('rpp'); if (!p || isNaN(p) || p <= 
 // انوافق عليها وما انكبس «تم التحقق»: البوت ما بيبعتها للتاجر (28/12)
 const nvLoad = l => !!(l.approved_at && !l.verified_at && !l.bill_sent_at && l.whatsapp_group && l.trader_kind === 'account');
 const notOut = l => !!(l.approved_at && l.verified_at && !l.bill_sent_at && l.whatsapp_group && l.trader_kind === 'account' && Date.now() - Math.max(Date.parse(l.approved_at), Date.parse(l.verified_at)) > 6e5);
+// صحّحها القبّان وناطرة «تم التحقق» (29/12)
+async function withFix(ls){ const w = ls.filter(l => l && !l.verified_at && (l.approved_at || l.bill_sent_at)); if (!w.length) return ls;
+  try { const f = await q(sb.from('load_fixes').select('*').is('settled_at', null).in('load_id', w.map(l => l.id)).order('id')); w.forEach(l => l.fix = f.filter(x => Number(x.load_id) === Number(l.id))); } catch (_) {} return ls; }
+const hasFix = l => !!(l.fix && l.fix.length);
+const fixOut = l => !!(hasFix(l) && l.bill_sent_at && l.whatsapp_group && l.trader_kind === 'account');
+const fixTxt = l => [['empty_weight', 'الفارغ'], ['full_weight', 'القائم'], ['empty_count', 'الجرات الفاضية'], ['bill', 'الفاتورة']].filter(([k]) => l.fix[0].before[k] != null && Number(l.fix[0].before[k]) !== Number(l[k])).map(([k, n]) => `${n} من ${fmt(l.fix[0].before[k])} لـ ${fmt(l[k])}`).join('، ');
 const nvTxt = ls => ls.map(l => `${esc(l.trader_name)} (${fmt(l.bill)}${cTag(l.currency)})`).join('، ');
-function outBanner(ls){ const a = ls.filter(nvLoad), c = ls.filter(notOut);
-  return (a.length ? `<div class="banner" id="nvB">${a.length === 1 ? 'فاتورة ما انبعتت' : a.length + ' فواتير ما انبعتوا'}، ناقصها «تم التحقق»: ${nvTxt(a)}</div>` : '')
+function outBanner(ls){ const a = ls.filter(nvLoad), c = ls.filter(notOut), x = ls.filter(fixOut);
+  return (x.length ? `<div class="banner" id="fxB">✏️ ${x.length === 1 ? 'حمولة تصحّحت' : x.length + ' حمولات تصحّحوا'} على القبان بعد ما راحت الفاتورة، ناقصها «تم التحقق»: ${nvTxt(x)}</div>` : '') + (a.length ? `<div class="banner" id="nvB">${a.length === 1 ? 'فاتورة ما انبعتت' : a.length + ' فواتير ما انبعتوا'}، ناقصها «تم التحقق»: ${nvTxt(a)}</div>` : '')
     + (c.length ? `<div class="banner r" id="noB">🔴 ${c.length === 1 ? 'فاتورة ما وصلت لغروب التاجر' : c.length + ' فواتير ما وصلوا لغروب التاجر'} لسا: ${nvTxt(c)}</div>` : ''); }
 function aRow(l){
   const st = AST[l.status] || ['', 'n'];
   const sent = l.bill_sent_at ? ` · انبعتت ✓ ${hm(l.bill_sent_at)}` : '';
   const pillTxt = l.status === 'partial' ? `باقي ${fmt(l.remaining)}${cTag(l.currency)}` : st[0];
   const marks = (l.ai_flag ? `<span class="pill r" title="${esc(l.ai_flag)}">🔴 لازم تنتبه</span>` : '')
-    + (l.needs_resend ? '<span class="pill o">بانتظار إعادة الإرسال</span>' : '')
+    + (hasFix(l) ? '<span class="pill o">✏️ صحّحها القبّان</span>' : '') + (l.needs_resend && !hasFix(l) ? '<span class="pill o">بانتظار إعادة الإرسال</span>' : '')
     + (nvLoad(l) ? '<span class="pill o">ناطرة تم التحقق</span>' : '') + (notOut(l) ? '<span class="pill r">الفاتورة ما انبعتت</span>' : '')
     + (l.verified_at ? '<span class="pill g">تم التحقق ✓</span>' : '');
   return `<button class="row ${l.bill_sent_at ? 'done' : ''}${l.ai_flag ? ' flag' : ''}" data-a="aLoad" data-id="${l.id}"><div class="rb"><b>${l.ai_flag ? '<i class="rdot"></i>' : ''}${esc(l.trader_name)}${l.count_mismatch ? ' ⚠️' : ''}</b>
@@ -776,7 +805,7 @@ function billText(l, disc){
   lines.push(curOf(l) === 'USD' ? `المبلغ: ${fmt(bill)}$` : `المبلغ: ${fmt(bill)} سوري`);
   return lines.join('\n\n');
 }
-A.aLoad = b => aLoadSheet(S.c.al[b.dataset.id]);
+A.aLoad = async b => { const l = S.c.al[b.dataset.id]; if (l && l.fix === undefined) await withFix([l]); aLoadSheet(l); };
 function aLoadSheet(l){
   if (!l) return;
   const st = AST[l.status] || ['', 'n'];
@@ -793,7 +822,8 @@ function aLoadSheet(l){
     ${l.bill != null ? `<div class="kv"><span>الفاتورة</span><b class="big">${fmt(l.bill)}${cTag(l.currency)}</b></div>${Number(l.discount) ? `<div class="kv"><span>حسم</span><b>${fmt(l.discount)}</b></div>` : ''}
       <div class="kv"><span>مدفوع منها</span><b>${fmt(l.paid)}</b></div><div class="kv"><span>باقي</span><b>${fmt(l.remaining)}${cTag(l.currency)}</b></div>` : ''}</div>`;
   if (l.ai_flag) h += `<div class="card bad"><b>🔴 البوت ما بعت الفاتورة</b><div>${esc(l.ai_flag)}</div><small>شيّك عليها، وإذا كلشي تمام اكبس تم التحقق.</small></div>`;
-  if (l.needs_resend) h += `<div class="card warn">انعدّلت الحمولة بعد ما انبعتت الفاتورة. الجديدة بتنبعت لحالها، وإذا ما انبعتت ابعتها إنت وكبس "انبعت التصحيح".</div>`;
+  if (hasFix(l)) h += `<div class="card warn" id="fxC">✏️ ${esc(l.fix[l.fix.length - 1].by_name || 'القبّان')} صحّح هالحمولة ${hm(l.fix[l.fix.length - 1].at)}: ${fixTxt(l)}. ${fixOut(l) ? 'الفاتورة القديمة وصلت للتاجر. اكبس «تم التحقق» والبوت بيبعتله المصحّحة.' : 'شوفها واكبس «تم التحقق».'}</div>`;
+  else if (l.needs_resend) h += `<div class="card warn">انعدّلت الحمولة بعد ما انبعتت الفاتورة. الجديدة بتنبعت لحالها، وإذا ما انبعتت ابعتها إنت وكبس "انبعت التصحيح".</div>`;
   if (nvLoad(l)) h += `<div class="card warn" id="nvC">الفاتورة لسا ما انبعتت. اكبس «تم التحقق» والبوت بيبعتها لغروب ${esc(l.whatsapp_group)} دغري.</div>`;
   if (l.count_mismatch) h += `<div class="card warn">⚠️ الوزن بيطلع <b>${fmt(net / l.kg_per_cylinder, 1)}</b> جرة بس المكتوب <b>${l.full_count}</b> جرة مليانة. تأكد من الوزن.</div>`;
   h += `<div class="btns">${l.empty_photo ? `<button class="btn l" data-a="pic" data-p="${esc(l.empty_photo)}" data-t="صورة الفارغ">📷 الفارغ</button>` : ''}${l.full_photo ? `<button class="btn l" data-a="pic" data-p="${esc(l.full_photo)}" data-t="صورة المليان">📷 المليان</button>` : ''}</div>`;
@@ -1165,7 +1195,7 @@ VIEW.acc.rep = async () => {
       ${Object.keys(rbc).length ? `<div class="kpi"><span>مفرق</span><b style="font-size:16px">${Object.entries(rbc).map(([c, v]) => fmt(v) + ' ' + CURS[c]).join('<br>')}</b>${r.retail_waiting ? `<small>${r.retail_waiting} لسا ما انقبض</small>` : ''}</div>` : ''}
       <div class="kpi"><span>مصاريف</span><b>${fmt(r.expenses)}</b></div></div>`;
     if (r.not_approved > 0) h += `<div class="banner">${r.not_approved} حمولة لسا ما انوافق عليها</div>`;
-    h += outBanner(dls);
+    await withFix(dls); h += outBanner(dls);
     if (!dc) h += `<button class="btn a w" data-a="dayClose">✅ سكّر اليوم وابعت المطابقات</button>`;
     else h += `<button class="btn w sv" id="dcDone" disabled>✓ سكّر اليوم وابعت المطابقات</button><div class="card" id="dcBox"><div class="kv"><span>تسكّر اليوم</span><b>${hm(dc.closed_at)}</b></div>
       <div class="kv"><span>المطابقات</span><b>${dc.mutabaqat_sent_at ? `<span class="pill g">انبعتت ✓ ${hm(dc.mutabaqat_sent_at)}</span>` : `<span class="pill b">${dc.close_date < addDays(todayStr(), -4) ? 'يوم قديم، ما بتنبعت' : 'البوت عم يبعتها'}</span>`}</b></div>

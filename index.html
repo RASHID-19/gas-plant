@@ -484,7 +484,7 @@ function qFull(l){
     <div class="kv"><span>الوزن الفاضي</span><b>${fmt(l.empty_weight)} كغ</b></div><div class="kv"><span>الجرات الفاضية</span><b>${l.empty_count}</b></div></div>
     <label class="f"><span>الوزن المليان (كغ)</span><input class="i n" id="fw" inputmode="decimal" data-dec="1" autocomplete="off"></label>
     <label class="f"><span>عدد الجرات المليانة</span><input class="i n" id="fc" inputmode="numeric" data-int="1" value="${l.full_count || ''}" placeholder="0"></label>
-    ${photoField('fph', 'صورة القبان (مليان)')}
+    ${photoField('fph', 'صورة القبان (مليان)، مو شرط')}
     <div id="fwHint"></div>
     <button class="btn a w" data-a="qFullSave" data-id="${l.id}">حفظ الوزن المليان</button>${qFixBtn(l)}`);
   $('#fw').addEventListener('input', () => { const w = nval('fw'); const n = w ? w - l.empty_weight : 0;
@@ -494,7 +494,6 @@ A.qFullSave = async (b) => {
   const l = S.c.ql[b.dataset.id]; const w = nval('fw'); const c = nval('fc');
   if (!w || isNaN(w)) return toast('اكتب الوزن المليان', 1);
   if (w <= Number(l.empty_weight)) return toast('الوزن المليان لازم يكون أكبر من الفاضي', 1);
-  if (S.role === 'qabban' && !PICS.fph) return toast('صوّر القبان قبل الحفظ', 1);
   await busy(b, async () => {
     const p = await uploadPic('fph', 'loads');
     let cut = !!MADE.fw;
@@ -563,7 +562,7 @@ function qNewForm(kind){ newForm();
     <div class="kpis" style="margin:0"><label class="f"><span>جرات فاضية</span><input class="i n" id="nec" inputmode="numeric" data-int="1"></label>
     <label class="f"><span>جرات مليانة</span><input class="i n" id="nfc" inputmode="numeric" data-int="1" placeholder="0"></label></div>
     <label class="f"><span>الوزن الفاضي (كغ)</span><input class="i n" id="new" inputmode="decimal" data-dec="1"></label>
-    ${photoField('nph', 'صورة القبان (فاضي)')}
+    ${photoField('nph', 'صورة القبان (فاضي)، مو شرط')}
     <button class="btn a w" data-a="qSaveW">حفظ</button>`);
     drvWire('nd');
     $('#nt').addEventListener('change', async e => { const v = e.target.value; $('#newTr').hidden = v !== 'new';
@@ -611,7 +610,6 @@ A.qSaveW = async (b) => {
   if (val('nd') === '__new' && !val('ndn')) return toast('اكتب اسم الشوفير الجديد، أو اختار بلا شوفير', 1);
   if (ec == null || isNaN(ec)) return toast('اكتب عدد الجرات الفاضية', 1);
   if (!ew || isNaN(ew)) return toast('اكتب الوزن الفاضي', 1);
-  if (S.role === 'qabban' && !PICS.nph) return toast('صوّر القبان قبل الحفظ', 1);
   await busy(b, async () => {
     if (tid === 'new') { const nn = val('ntn'), nk = segVal('ntk'); tid = await makeOnce('trader', nn, () => rpc('add_trader', {p_plant: S.plant, p_name: nn, p_kind: nk}), async () => ((await q(sb.from('qabban_traders').select('id').eq('plant_id', S.plant).eq('name', nn)))[0] || {}).id); }
     const p = await uploadPic('nph', 'loads');

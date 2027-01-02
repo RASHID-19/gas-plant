@@ -1338,6 +1338,28 @@ function dpLayout(r){
   pages.forEach((p, i) => { pg = p; line(H - 11, .2); T(`صفحة ${i + 1} من ${pages.length}`, W / 2, H - 7, {z: 3.3, b: 1, a: 'center'}); T(`جرد ${dt}`, R, H - 7, {z: 3}); T(`طلعت الورقة ${dmy(dam(r.made_at))} الساعة ${hm(r.made_at)}`, M, H - 7, {z: 3, a: 'left'}); });
   return pages;
 }
+// ورقة جرد الفترة: نفس أقسام الشاشة ونفس كلامها. منقرا القسم من الـHTML تبعه، فما بيطلع عالورقة إلا يلي بيشوفه هالشخص عالشاشة
+function dpWrap(t, z, w, b){ const c = dpWrap.c = dpWrap.c || document.createElement('canvas').getContext('2d'), K = 10; c.font = `${b ? 700 : 400} ${z * K}px ${DP.F}`; const o = [];
+  for (const ln of String(t).split('\n')) { let q = ''; for (const x of ln.split(' ')) { if (q && c.measureText(q + ' ' + x).width > w * K) { o.push(q); q = x; } else q += (q ? ' ' : '') + x; } if (q) o.push(q); } return o; }
+const dpText = e => { const n = e.cloneNode(true); n.querySelectorAll && (n.querySelectorAll('br').forEach(x => x.replaceWith('\n')), n.querySelectorAll('bdi').forEach(x => { x.textContent = `\u2066${x.textContent}\u2069`; }));
+  return n.textContent.replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').trim().replace(/(^|[^\d\u2066])(-[\d,.]*\d)/g, '$1\u2066$2\u2069'); };
+function dpLayoutPer(o){
+  const {W, H, M} = DP, R = W - M, CW = W - 2 * M, END = H - 14, pages = [], rg = `من ${dmy(o.from)} لـ ${dmy(o.to)}`; let pg, y;
+  const T = (s, x, yy, q = {}) => pg.push({k: 't', s: String(s), x, y: yy, z: q.z || 3.7, b: !!q.b, a: q.a || 'right', w: q.w || 0}), line = (yy, t = .15) => pg.push({k: 'l', x: M, y: yy, w: CW, t});
+  const page = () => { pages.push(pg = []); y = M; if (pages.length > 1) { T(`${o.plant}: تكملة جرد ${rg}`, R, y + 3.5, {z: 3.3, b: 1, w: CW}); y += 7; } }, need = h => { if (y + h > END) page(); };
+  const note = (t, q = {}) => { const z = q.z || 3.5, h = z * 1.55; for (const l of dpWrap(t, z, CW - 3, q.b)) { need(h); T(l, q.c ? W / 2 : R - 1.2, y + z * 1.15, {z, b: q.b, a: q.c ? 'center' : 'right', w: CW - 2}); y += h; } };
+  const kv = e => { const a = e.children[0], v = e.children[1], b = !!a.querySelector('b'), ls = dpWrap(dpText(a), 3.7, CW - 75, b), h = 1.5 + ls.length * 5; need(h); ls.forEach((l, i) => T(l, R - 1.2, y + 4.6 + i * 5, {b, w: CW - 70})); if (v) T(dpText(v), M + 1.2, y + 4.6, {b: 1, a: 'left', w: 68}); y += h; line(y); };
+  const kpis = e => { const Z = [...e.querySelectorAll('.kpi')], N = Z.length % 3 === 1 ? 4 : 3, bw = (CW - 3 * (N - 1)) / N, L = Z.map(k => { const sm = k.querySelector('small'); return [dpText(k.querySelector('span')), dpText(k.querySelector('b')), sm ? dpWrap(dpText(sm), 3.1, bw - 4) : []]; }); y += 1.2;
+    for (let i = 0; i < L.length; i += N) { const g = L.slice(i, i + N), h = 13.5 + Math.max(...g.map(x => x[2].length)) * 4.3; need(h + 2.5); g.forEach(([a, b, c], j) => { const x = R - j * (bw + 3); pg.push({k: 'r', x: x - bw, y, w: bw, h, f: null, ln: .25}); T(a, x - 2, y + 4.6, {z: 3.2, w: bw - 4}); T(b, x - 2, y + 10.6, {z: 5, b: 1, w: bw - 4}); c.forEach((l, n) => T(l, x - 2, y + 14.6 + n * 4.3, {z: 3.1, w: bw - 4})); }); y += h + 2.5; } };
+  const walk = (e, c) => { for (const n of e.childNodes) { const k = n.classList; if (n.nodeType === 3) { if (n.textContent.trim()) note(dpText(n), {c}); continue; } if (n.nodeType !== 1 || n.tagName === 'BR' || n.tagName === 'BUTTON') continue;
+    if (k.contains('sec')) { need(18); y += 4; T(dpText(n), R, y + 4, {z: 4.6, b: 1, w: CW}); y += 6.2; line(y, .5); y += .8; } else if (k.contains('kpis')) kpis(n); else if (k.contains('kv')) kv(n);
+    else if (k.contains('big')) { need(11); T(dpText(n), W / 2, y + 8, {z: 8, b: 1, a: 'center', w: CW}); y += 10.5; }
+    else if (k.contains('card') && n.querySelector('.kv,.big')) { y += 1; walk(n, n.style.textAlign === 'center'); y += 2.5; } else if (dpText(n)) note(dpText(n), {c, b: n.tagName === 'B'}); } };
+  page(); T(o.plant, R, y + 5.5, {z: 6, b: 1, w: 100}); T('جرد فترة', M, y + 5.5, {z: 5.4, b: 1, a: 'left', w: 75}); y += 9; T(rg, R, y + 3.8, {z: 4.4, b: 1}); y += 6.4; line(y, .6); y += 2;
+  for (const h of o.html) { const d = document.createElement('div'); d.innerHTML = h; walk(d); }
+  pages.forEach((p, i) => { pg = p; line(H - 11, .2); T(`صفحة ${i + 1} من ${pages.length}`, W / 2, H - 7, {z: 3.3, b: 1, a: 'center'}); T(`جرد ${rg}`, R, H - 7, {z: 3, w: 75}); T(`طلعت الورقة ${dmy(dam(o.at))} الساعة ${hm(o.at)}`, M, H - 7, {z: 3, a: 'left'}); });
+  return pages;
+}
 function dpDraw(ops){
   const {W, H, K, F} = DP, cv = document.createElement('canvas'); cv.width = Math.round(W * K); cv.height = Math.round(H * K);
   const c = cv.getContext('2d', {willReadFrequently: true}); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.direction = 'rtl'; c.textBaseline = 'alphabetic';
@@ -1370,7 +1392,9 @@ function dpPdf(imgs, title){
   const at = len, N = off.length; put(`xref\n0 ${N}\n0000000000 65535 f \n` + off.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<</Size ${N}/Root 1 0 R/Info 3 0 R>>\nstartxref\n${at}\n%%EOF\n`);
   return new Blob(parts, {type: 'application/pdf'});
 }
-const dpGet = async () => { const r = await rpc('day_sheet', {p_plant: S.plant, p_date: S.date}); return {r, pages: dpLayout(r)}; };
+// شو الورقة يلي عم نطبعها: جرد اليوم، أو جرد فترة
+const dpDay = async () => { const r = await rpc('day_sheet', {p_plant: S.plant, p_date: S.date}); return {pages: dpLayout(r), doc: `جرد ${r.date}`, title: `${r.plant}: جرد ${dmy(r.date)}`, name: `جرد-${r.date}.pdf`}; };
+let dpGet = dpDay;
 let dpUrls = [];
 // الآيفون: شاشة الطباعة ما بتفتح من أيقونة البرنامج (window.print ما بتعمل شي ولا بتعطي خطأ)، فمنروح على ملف الـPDF وشاشة الإرسال، وفيها «طباعة» واختيار الطابعة
 const dpIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -1386,24 +1410,26 @@ A.dpPick = async () => { try { await navigator.share({files: [S.c.dpf]}); closeS
 // فتحت شاشة الطباعة ولا لأ؟ إذا ما بيّن شي خلال ثانيتين ونص: طريق الـPDF
 const dpPrinted = () => new Promise(ok => { const ev = [[window, 'beforeprint'], [window, 'afterprint'], [window, 'blur'], [document, 'visibilitychange']]; let t; const end = v => { clearTimeout(t); ev.forEach(([o, n]) => o.removeEventListener(n, yes)); ok(v); }, yes = () => end(true);
   ev.forEach(([o, n]) => o.addEventListener(n, yes)); t = setTimeout(() => end(false), 2500); try { window.print(); } catch (_) { end(false); } });
-A.dpPrint = b => busy(b, async () => {
+const dpPrintGo = b => busy(b, async () => {
   if (dpIOS()) return dpHow();
-  const {r, pages} = await dpGet(); dpUrls.forEach(u => URL.revokeObjectURL(u)); dpUrls = [];
+  const {doc, pages} = await dpGet(); dpUrls.forEach(u => URL.revokeObjectURL(u)); dpUrls = [];
   for (const p of pages) { const cv = dpDraw(p); dpUrls.push(URL.createObjectURL(await new Promise(ok => cv.toBlob(ok, 'image/png')))); cv.width = cv.height = 0; }
   // قواعد الصفحة جوّا #print نفسه، فبتروح لحالها مع أول طباعة تانية
   $('#print').innerHTML = `<style>@page{size:A4 portrait;margin:0}@media print{#print{padding:0!important}#print img{display:block;width:100%;break-after:page}#print img:last-child{break-after:auto}}</style>` + dpUrls.map(u => `<img src="${u}" alt="">`).join('');
   await Promise.all([...document.querySelectorAll('#print img')].map(i => i.decode().catch(() => {})));
-  const t = document.title; document.title = `جرد ${r.date}`; const back = () => { document.title = t; }; window.addEventListener('afterprint', back, {once: true}); if (await dpPrinted()) return; back(); await dpHow();
+  const t = document.title; document.title = doc; const back = () => { document.title = t; }; window.addEventListener('afterprint', back, {once: true}); if (await dpPrinted()) return; back(); await dpHow();
 });
-const dpFile = async () => { const {r, pages} = await dpGet(), im = []; for (const p of pages) { const cv = dpDraw(p); im.push(await dpImage(cv)); cv.width = cv.height = 0; }
-  return new File([dpPdf(im, `${r.plant}: جرد ${dmy(r.date)}`)], `جرد-${r.date}.pdf`, {type: 'application/pdf'}); };
+A.dpPrint = b => { dpGet = dpDay; return dpPrintGo(b); };
+const dpFile = async () => { const {title, name, pages} = await dpGet(), im = []; for (const p of pages) { const cv = dpDraw(p); im.push(await dpImage(cv)); cv.width = cv.height = 0; }
+  return new File([dpPdf(im, title)], name, {type: 'application/pdf'}); };
 const dpCan = f => { try { return matchMedia('(pointer: coarse)').matches && dpShares(f); } catch (_) { return false; } };
 const dpDown = f => { const a = document.createElement('a'), u = URL.createObjectURL(f); a.href = u; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); toast('نزل الملف ✓'); };
 // الموبايل: شاشة الإرسال (واتساب، حفظ بالملفات…). الكمبيوتر: بينزل الملف دغري
 const dpSend = async f => { try { await navigator.share({files: [f]}); return true; } catch (e) { return e.name === 'AbortError'; } };
-A.dpPdf = b => busy(b, async () => { const f = S.c.dpf = await dpFile(); if (!dpCan(f)) return dpDown(f); if (await dpSend(f)) return;
+const dpPdfGo = b => busy(b, async () => { const f = S.c.dpf = await dpFile(); if (!dpCan(f)) return dpDown(f); if (await dpSend(f)) return;
   // بعض الموبايلات بدها كبسة جديدة بعد ما يجهز الملف
   sheet(head('ملف الجرد جاهز') + `<p>${esc(f.name)}</p><div class="btns"><button class="btn" data-a="dpShare">📤 إرسال</button><button class="btn l" data-a="dpSave">⬇️ نزّله عالجهاز</button></div>`); });
+A.dpPdf = b => { dpGet = dpDay; return dpPdfGo(b); };
 A.dpShare = async () => { if (await dpSend(S.c.dpf)) closeSheet(true); else toast('ما فتحت شاشة الإرسال، نزّله عالجهاز', 1); };
 A.dpSave = () => { dpDown(S.c.dpf); closeSheet(true); };
 
@@ -1416,15 +1442,14 @@ function pdfParts(full){
 A.pdf = () => {
   const R = S.c.lastRep; if (!R) return;
   const parts = pdfParts(R.full);
-  sheet(head('تصدير كـ PDF') + `<p>شو بدك يطلع بالملف؟</p>${parts.map(([k, t]) => `<div class="sw"><span>${t}</span><input type="checkbox" id="pdf_${k}" checked></div>`).join('')}
-    <button class="btn a w" style="margin-top:12px" data-a="pdfGo">طلّع الملف</button><p style="color:var(--mut);font-size:13px">بيفتح شاشة الطباعة، اختار «حفظ كـ PDF».</p>`);
+  sheet(head('تصدير كـ PDF') + `<p>شو بدك يطلع بالورقة؟</p><div id="pdfSec">${parts.map(([k, t]) => `<div class="sw"><span>${t}</span><input type="checkbox" id="pdf_${k}" checked></div>`).join('')}</div>
+    <div class="btns" style="margin-top:12px"><button class="btn" data-a="pdfPrint">🖨️ طباعة</button><button class="btn l" data-a="pdfGo">📤 إرسال PDF</button></div>`);
 };
-A.pdfGo = () => {
-  const R = S.c.lastRep; const on = k => { const c = $('#pdf_' + k); return c && c.checked; };
-  let h = `<h2 style="margin:0">${esc(mem().plant_name || '')}: جرد من ${R.from} لـ ${R.to}</h2><p>طلع بتاريخ ${todayStr()}</p>`;
-  pdfParts(R.full).forEach(([k, , fn]) => { if (on(k)) h += fn(R.r); });
-  $('#print').innerHTML = h; closeSheet(true); setTimeout(() => window.print(), 150);
-};
+// الأقسام المختارة بتنقرا وقت الكبسة، من نفس الأرقام يلي عالشاشة
+const pdfPick = () => { const R = S.c.lastRep, html = pdfParts(R.full).filter(([k]) => { const c = $('#pdf_' + k); return c && c.checked; }).map(([, , fn]) => fn(R.r)); if (!html.length) { toast('اختار قسم واحد عالأقل', 1); return false; }
+  const o = {plant: mem().plant_name || '', from: R.from, to: R.to, html, at: new Date().toISOString()}, rg = `${R.from}_${R.to}`; dpGet = async () => ({pages: dpLayoutPer(o), doc: `جرد ${rg}`, title: `${o.plant}: جرد من ${dmy(o.from)} لـ ${dmy(o.to)}`, name: `جرد-${rg}.pdf`}); return true; };
+A.pdfPrint = async b => { if (!pdfPick()) return; await dpPrintGo(b); if ($('#pdfSec')) closeSheet(true); };
+A.pdfGo = async b => { if (!pdfPick()) return; await dpPdfGo(b); if ($('#pdfSec')) closeSheet(true); };
 
 // =====================================================================
 // المدير

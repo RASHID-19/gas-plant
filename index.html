@@ -395,7 +395,7 @@ VIEW.qabban.loads = async () => {
     q(sb.from('qabban_loads').select('*').eq('plant_id', S.plant).eq('load_date', d).order('empty_at', {ascending: false})),
     q(sb.from('qabban_loads').select('*').eq('plant_id', S.plant).eq('status', 'waiting_fill').lt('load_date', d).order('empty_at')),
     q(sb.from('retail_sales').select('*').eq('plant_id', S.plant).eq('sale_date', d).eq('on_account', false).order('sold_at', {ascending: false})),
-    q(sb.from('plant_settings').select('qabban_can_record_cash').eq('plant_id', S.plant))]).then(r => { S.c.qcash = !!(r[3][0] || {}).qabban_can_record_cash; return r; });
+    q(sb.from('plant_settings').select('qabban_can_record_cash,qabban_can_edit_loads').eq('plant_id', S.plant))]).then(r => { const st = r[3][0] || {}; S.c.qcash = !!st.qabban_can_record_cash; S.c.qedit = st.qabban_can_edit_loads !== false; return r; });
   S.c.ql = {}; [...loads, ...old].forEach(l => S.c.ql[l.id] = l);
   const wait = [...old, ...loads.filter(l => l.status === 'waiting_fill')];
   const kg = await dayKg(d, loads);
@@ -456,11 +456,11 @@ function qView(l){
     <div class="btns">${l.empty_photo ? `<button class="btn l" data-a="pic" data-p="${esc(l.empty_photo)}" data-t="صورة الفارغ">📷 الفارغ</button>` : ''}${l.full_photo ? `<button class="btn l" data-a="pic" data-p="${esc(l.full_photo)}" data-t="صورة المليان">📷 المليان</button>` : ''}</div>
     ${qFixBtn(l) || '<p style="color:var(--mut);font-size:13px">الحمولة مقفولة. أي تصحيح بيعمله المدير.</p>'}`);
 }
-// أبو عمار بيصحّح الفارغ والقائم والعدد بس (محمد 29/12). الحمولة يلي انقبض حقها أو تسكّر يومها بتضل للمدير.
+// أبو عمار بيصحّح الفارغ والقائم والعدد بس (محمد 29/12). الحمولة يلي انقبض حقها أو تسكّر يومها بتضل للمدير. والمدير بيقدر يوقّف التعديل من الإعدادات (رشيد 2/1).
 const qFixBtn = l => S.role === 'qabban' && !l.cash_collected_at && l.status !== 'cash_paid' && (!l.full_weight || l.load_date === todayStr())
-  ? `<button class="btn l w" data-a="qFix" data-id="${l.id}" style="margin-top:10px">✏️ في رقم غلط؟ صحّحه</button>` : '';
+  ? S.c.qedit === false ? '<p class="qoff" style="color:var(--mut);font-size:13px;margin-top:10px">التعديل عند المدير. إذا في رقم غلط، خبّره بالرقم الصح.</p>' : `<button class="btn l w" data-a="qFix" data-id="${l.id}" style="margin-top:10px">✏️ في رقم غلط؟ صحّحه</button>` : '';
 A.qFix = async b => { const l = S.c.ql[b.dataset.id]; if (!l) return;
-  await busy(b, async () => { const why = await rpc('qabban_edit_check', {p_load: l.id}); if (why) return toast(why, 1); setTimeout(() => qFixSheet(l), 0); }); };
+  await busy(b, async () => { const why = await rpc('qabban_edit_check', {p_load: l.id}); if (why) { toast(why, 1); return refreshBody(); } setTimeout(() => qFixSheet(l), 0); }); };
 function qFixSheet(l){
   sheet(head('تصحيح: ' + esc(l.trader_name)) + `<p style="color:var(--mut);font-size:14px">غيّر الرقم الغلط بس. بينكتب شو كان وشو صار، والمدير بيشوفه.</p>
     <div class="kpis" style="margin:0"><label class="f"><span>جرات فاضية</span><input class="i n" id="zec" inputmode="numeric" data-int="1" value="${l.empty_count}"></label>
@@ -1170,6 +1170,37 @@ A.expSave = async b => { let t = val('et'); const a = nval('ea'); if (!a || isNa
 A.dayClose = async b => { let nv = []; try { nv = (await q(sb.from('v_loads').select('*').eq('plant_id', S.plant).eq('load_date', S.date))).filter(nvLoad); } catch (_) {}
   if (!await ask(`هل أنت متأكد؟<br><span style="font-size:15px;font-weight:400">رح يتسكّر يوم ${S.date}، ${S.date < addDays(todayStr(), -4) ? 'وهاليوم قديم، فالبوت ما بيبعت مطابقاته' : 'والبوت بيبعت لكل تاجر عليه رصيد مطابقته بغروبه'}. ما بتقدر تكبس الزر مرة تانية لهاليوم.${nv.length ? `<br><br>⚠️ ${nv.length === 1 ? 'في فاتورة ما انبعتت' : `في ${nv.length} فواتير ما انبعتوا`}، ناقصها «تم التحقق»: ${nvTxt(nv)}. المبلغ محسوب بالمطابقة.` : ''}</span>`, 'أكيد، سكّر اليوم')) return;
   await busy(b, async () => { await rpc('close_day', {p_plant: S.plant, p_date: S.date}); toast('تسكّر اليوم ✓'); refreshBody(); }); };
+// ---------- إرسال مطابقة تاجر واحد على مجموعته (رشيد 2/1): للمدير بس، والبوت هو يلي بيبعت. الصلاحية والتأكد بالقاعدة (migration-043) ----------
+const mtAt = ts => { const d = new Date(ts).toLocaleDateString('en-CA', {timeZone: 'Asia/Damascus'}); return d === todayStr() ? 'الساعة ' + hm(ts) : `يوم ${d} الساعة ${hm(ts)}`; };
+const mtLine = s => { s = s || {}; const was = s.last ? `انبعتت على مجموعته ${mtAt(s.last)}` : '';
+  return s.state === 'wait' ? `<span class="pill b">عم تنبعت على مجموعته…</span>${was ? `<br><small>آخر مرة ${was}</small>` : ''}`
+    : s.state === 'failed' ? `<span class="pill r">آخر إرسال ما زبط</span><br><small>${esc(s.why || '')}${s.why ? '. ' : ''}شوف غروب الأوامر${was ? `. قبلها ${was}` : ''}</small>`
+    : was ? `<span class="pill g">✓ ${was}</span>` : ''; };
+const mtGet = async () => { if (S.role !== 'manager') return null; try { const r = await rpc('mutabaqa_sends', {p_plant: S.plant, p_date: S.date}); return r && r.bot ? r : null; } catch (_) { return null; } };
+// r = جواب القاعدة (null = مو مدير، أو معمل بلا بوت: ولا شي بيبيّن) · t = حساب التاجر · txt = النص يلي على الشاشة
+const mtPart = (r, t, date, txt) => { if (!r) return ['', '']; const id = t.trader_id, s = (r.sends || {})[id];
+  (S.c.mt = S.c.mt && S.c.mt.date === date ? S.c.mt : {date, key: {}})[id] = {t, txt, s};
+  const line = `<div id="ms${id}" style="margin-top:4px">${mtLine(s)}</div>`, no = m => [line, `<p style="color:var(--mut);font-size:13px;margin:8px 0 0">${m}</p>`];
+  if (!(t.whatsapp_group || '').trim()) return no('ما إله مجموعة واتساب مسجّلة، فما بتنبعتله من هون.');
+  return r.on ? [line, `<button class="btn g s" data-a="mtSend" data-id="${id}">📨 إرسال على المجموعة</button>`] : no('البوت موقّف هلق، فما بتنبعت من هون.'); };
+A.mtSend = async b => { const id = b.dataset.id, M = S.c.mt, m = M && M[id], date = M && M.date, el = b.closest('.card').querySelector('.pre'); if (!m || S.c.mtOn) return;
+  const moved = () => { toast('حسابه تغيّر من وقت فتحت الصفحة. ما انبعت شي، شوف النص الجديد', 1); refreshBody(); };
+  if (!el || el.textContent !== m.txt) return moved();
+  const q1 = (last, late) => ask(`ببعت مطابقة ${esc(m.t.name)} على مجموعته هلق. متأكد؟<br><span style="font-size:15px;font-weight:400">${date !== todayStr() ? `⚠️ هي مطابقة يوم ${date}، مو اليوم.<br>` : ''}${last ? `⚠️ ${late ? 'انبعتت هلق من مكان تاني' : 'انبعتت من قبل'}، ${mtAt(last)}. إذا كبست بتنبعت مرة تانية.` : 'رح تنبعت نفس النص يلي قدامك.'}</span>`, last ? 'إي، ابعتها مرة تانية' : 'إي، ابعتها');
+  S.c.mtOn = 1; try { let last = (m.s || {}).last || null; if (!await q1(last)) return;
+    await busy(b, async () => { const kk = id + '|' + m.txt, key = M.key[kk] || (M.key[kk] = uuid()); let r;   // إذا قطع النت: نفس الرقم بالكبسة الجاية، فما بتنبعت مرتين
+      const go = () => again(() => rpc('send_mutabaqa', {p_plant: S.plant, p_trader: Number(id), p_date: date, p_text: m.txt, p_seen: m.t, p_key: key, p_last: last}));
+      try { r = await go(); while (r.state === 'again') { last = r.last; if (!await q1(last, 1)) { delete M.key[kk]; (m.s = {...m.s, last, state: 'sent'}); mtShow(id, m.s); return; } r = await go(); } }
+      catch (e) { if (isNet(e)) throw Object.assign(new Error('النت قطع وما بعرف إذا وصل الطلب. اكبس إرسال مرة تانية، ما رح تنبعت مرتين'), {netCut: true}); delete M.key[kk]; throw e; }
+      delete M.key[kk]; if (r.state === 'changed') return moved();
+      if (r.was) toast('في إرسال لنفس التاجر لسا عم يمشي'); mtShow(id, m.s = {...m.s, state: r.state === 'sent' ? 'wait' : r.state}); mtWait(id, m, date); });   // منكمّل بلا ما نوقّف الشاشة: فيه يبعت لتاجر تاني
+  } finally { S.c.mtOn = 0; } };
+const mtShow = (id, s) => { const e = document.getElementById('ms' + id); if (e) e.innerHTML = mtLine(s); };
+// مننطر البوت ليقول انبعتت أو لأ. ما منقول "انبعتت" إلا لما واتساب يعطيه رقم الرسالة
+async function mtWait(id, m, date){ for (let i = 0; i < 20; i++) { await new Promise(r => setTimeout(r, i < 10 ? 2000 : 5000)); if (S.date !== date || !document.getElementById('ms' + id)) return;
+    const r = await mtGet(), s = r && (r.sends || {})[id]; if (!s) continue; m.s = s; if (S.c.mt && S.c.mt[id]) S.c.mt[id].s = s; mtShow(id, s);
+    if (s.state === 'sent') return toast(`انبعتت مطابقة ${m.t.name} على مجموعته ✓`); if (s.state === 'failed') return toast(`ما انبعتت مطابقة ${m.t.name}. شوف غروب الأوامر`, 1); }
+  toast('لسا ما طلعت. البوت عم يجرّب، وإذا ما زبطت بيكتب بغروب الأوامر', 1); }
 VIEW.acc.rep = async () => {
   const mode = S.c.repM || 'day';
   let h = `<div class="seg"><button class="${mode === 'day' ? 'on' : ''}" data-a="repM" data-v="day">خلصنا اليوم</button><button class="${mode === 'range' ? 'on' : ''}" data-a="repM" data-v="range">جرد فترة</button></div>`;
@@ -1200,11 +1231,11 @@ VIEW.acc.rep = async () => {
       ${dc.changed_after_close ? `<div class="card warn" style="margin:8px 0 0">⚠️ في تغيير بعد الإقفال عند ${dc.changed_trader_ids.length || 1} تاجر. ${dc.close_date === todayStr() ? 'البوت بيبعتلهم تصحيح.' : 'ما رح ينبعت تصحيح، والتغيير بيبيّن بمطابقتهم الجاية.'}</div>` : ''}</div>`;
     h += await dpCardAcc();
     h += `<div class="sec"><span>رد على «باسم الله»</span></div><div class="pre" id="dtx">${esc(dayTxt)}</div><div class="btns"><button class="btn l" data-a="share" data-t="dtx">📤 انسخ</button></div>`;
-    h += `<div class="sec"><span>مطابقة كل تاجر</span></div>`;
+    h += `<div class="sec"><span>مطابقة كل تاجر</span></div>`; const mts = await mtGet();
     (r.traders || []).forEach((t, i) => {
       const prev = Number(t.balance) - Number(t.bills) + Number(t.paid_today); const tu = t.currency === 'USD'; const bt = balTxt(t.balance, t.currency); const ds = tu ? '$' : '';
       const tr = (S.c.tr || []).find(x => x.id === t.trader_id) || {}; const usd = Number(t.old_usd ?? (tr.old_usd_remaining || 0));
-      const mb = v => { const x = balTxt(v, t.currency).t.replace(' $', ''); return x === 'صافي' ? '(0)صافي' : x; };
+      const mb = v => { v = Number(v || 0); return Math.abs(v) < 0.005 ? '(0)صافي' : v > 0 ? 'لنا ' + fmt(v) : 'لكم ' + fmt(-v); };
       const lines = [`مطابقة ${t.name} ${r.date}`, `~الرصيد السابق: ${mb(prev)}${mb(prev) === '(0)صافي' ? '' : ds}~`];
       const rets = t.retail || [], paidR = t.retail_paid || [];
       const lb = t.loads_bills != null ? Number(t.loads_bills) : Number(t.bills) - Number(t.items_total || 0);
@@ -1215,9 +1246,9 @@ VIEW.acc.rep = async () => {
       lines.push(`دفعات اليوم: ${fmt(t.paid_today)}${ds}`);
       if (usd > 0) lines.push(`دولار قديم: ${fmt(usd)}$`);
       lines.push(`*الرصيد الحالي : ${mb(t.balance)} ${tu ? 'دولار' : 'سوري'}*`, '*في حال عدم الرد سيتم تثبيت هذه المطابقة*');
-      const txt = lines.join('\n\n');
-      h += `<div class="card"><div class="kv"><span><b>${esc(t.name)}</b> · ${t.loads} حمولة · ${fmt(t.kg)} كغ</span><b class="amt"><span class="pill ${bt.c}">${bt.t}</span>${usd > 0 ? `<small>دولار قديم ${fmt(usd)} $</small>` : ''}</b></div>
-        <details><summary style="cursor:pointer;color:var(--p);font-weight:700;padding:6px 0">نص المطابقة</summary><div class="pre" id="mt${i}">${esc(txt)}</div><div class="btns"><button class="btn l s" data-a="share" data-t="mt${i}">📤 انسخ</button></div></details></div>`;
+      const txt = lines.join('\n\n'), [mtS, mtB] = mtPart(mts, t, r.date, txt);
+      h += `<div class="card"><div class="kv"><span><b>${esc(t.name)}</b> · ${t.loads} حمولة · ${fmt(t.kg)} كغ</span><b class="amt"><span class="pill ${bt.c}">${bt.t}</span>${usd > 0 ? `<small>دولار قديم ${fmt(usd)} $</small>` : ''}</b></div>${mtS}
+        <details><summary style="cursor:pointer;color:var(--p);font-weight:700;padding:6px 0">نص المطابقة</summary><div class="pre" id="mt${i}">${esc(txt)}</div><div class="btns"><button class="btn l s" data-a="share" data-t="mt${i}">📤 انسخ</button>${mtB.startsWith('<button') ? mtB : ''}</div>${mtB.startsWith('<button') ? '' : mtB}</details></div>`;
     });
     if (!(r.traders || []).length) h += '<div class="empty">ما في حركة بهاليوم</div>';
     return h;
@@ -1625,7 +1656,7 @@ A.empSave = async b => { let t = val('mt'); const s = nval('ms'); if (!val('mn')
     closeSheet(true); toast('انحفظ ✓'); refreshBody(); }); };
 
 // ---------- الإعدادات ----------
-const SETS = [['accountant_can_export_pdf', 'المحاسب بيقدر يطبع ويطلّع PDF'], ['accountant_sets_new_trader_price', 'المحاسب بيحدد سعر التاجر الجديد'], ['accountant_can_change_prices', 'المحاسب بيقدر يغيّر سعر تاجر قديم'], ['qabban_can_record_cash', 'القبّان بيقدر يستلم دفعات نقدي من التجار']];
+const SETS = [['accountant_can_export_pdf', 'المحاسب بيقدر يطبع ويطلّع PDF'], ['accountant_sets_new_trader_price', 'المحاسب بيحدد سعر التاجر الجديد'], ['accountant_can_change_prices', 'المحاسب بيقدر يغيّر سعر تاجر قديم'], ['qabban_can_record_cash', 'القبّان بيقدر يستلم دفعات نقدي من التجار'], ['qabban_can_edit_loads', 'القبّان بيقدر يعدّل أوزان وعدد الحمولة']];
 VIEW.mgr.set = async () => {
   const [st, mems, log, devIds] = await Promise.all([q(sb.from('plant_settings').select('*').eq('plant_id', S.plant)), q(sb.from('plant_members').select('*').eq('plant_id', S.plant)),
     q(sb.from('edit_log').select('*').eq('plant_id', S.plant).order('at', {ascending: false}).limit(200)).then(async l => { await traders(); l = await Promise.all(l.map(pvLog)); return l.filter(realEdit).slice(0, 30); }),
@@ -1659,7 +1690,7 @@ const pvPlants = async () => { let h = '';
 const EF = {amount: 'المبلغ', currency: 'العملة', account: 'الحساب', method: 'الطريقة', pay_date: 'التاريخ', sale_date: 'التاريخ', load_date: 'التاريخ', expense_date: 'التاريخ', purchase_date: 'التاريخ', trader_id: 'التاجر', note: 'الملاحظة', external_ref: 'رقم الإشعار', rate_used: 'سعر الدولار',
   name: 'الاسم', price: 'السعر', price_kg: 'سعر الكيلو', kind: 'النوع', whatsapp_group: 'الغروب', active: 'شغّال', old_usd_debt: 'الدولار القديم', opening_balance: 'الرصيد الأول', driver_name: 'الشوفير', empty_count: 'الفاضي', full_count: 'المليان', empty_weight: 'وزن الفارغ', full_weight: 'وزن القائم',
   discount: 'الحسم', price_per_cylinder: 'سعر الجرة', approved_at: 'الموافقة', verified_at: 'التحقق', bill_sent_at: 'إرسال الفاتورة', buyer_name: 'الشاري', cylinders: 'العدد', kg: 'الكيلو', unit_price: 'السعر', item: 'الغرض', collected: 'المقبوض', monthly_salary: 'الراتب', amount_due: 'المبلغ', tankers: 'الصهاريج', ai_flag: 'علامة حمرا',
-  kg_per_cylinder: 'كيلو الجرة', mismatch_tolerance_cylinders: 'الفرق المسموح', usd_syp: 'الدولار', try_syp: 'التركي', accountant_can_export_pdf: 'الطباعة وPDF للمحاسب', accountant_sets_new_trader_price: 'المحاسب بيسعّر الجديد', accountant_can_change_prices: 'المحاسب بيغيّر السعر', qabban_can_record_cash: 'القبّان بيستلم نقدي'};
+  kg_per_cylinder: 'كيلو الجرة', mismatch_tolerance_cylinders: 'الفرق المسموح', usd_syp: 'الدولار', try_syp: 'التركي', accountant_can_export_pdf: 'الطباعة وPDF للمحاسب', accountant_sets_new_trader_price: 'المحاسب بيسعّر الجديد', accountant_can_change_prices: 'المحاسب بيغيّر السعر', qabban_can_record_cash: 'القبّان بيستلم نقدي', qabban_can_edit_loads: 'القبّان بيعدّل الحمولة'};
 const EV = {cash: 'نقدي', sham_cash: 'شام كاش', other: 'غير', account: 'حساب', current: 'الحالي', old_usd: 'الدولار القديم', SYP: 'ل.س', USD: 'دولار', TRY: 'تركي'};
 const edKeys = (b, a) => Object.keys(a).filter(k => EF[k] && JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null));
 const realEdit = l => l.action !== 'UPDATE' || !l.before || !l.after || edKeys(l.before, l.after).length > 0;

@@ -1198,6 +1198,7 @@ VIEW.acc.rep = async () => {
     else h += `<button class="btn w sv" id="dcDone" disabled>✓ سكّر اليوم وابعت المطابقات</button><div class="card" id="dcBox"><div class="kv"><span>تسكّر اليوم</span><b>${hm(dc.closed_at)}</b></div>
       <div class="kv"><span>المطابقات</span><b>${dc.mutabaqat_sent_at ? `<span class="pill g">انبعتت ✓ ${hm(dc.mutabaqat_sent_at)}</span>` : `<span class="pill b">${dc.close_date < addDays(todayStr(), -4) ? 'يوم قديم، ما بتنبعت' : 'البوت عم يبعتها'}</span>`}</b></div>
       ${dc.changed_after_close ? `<div class="card warn" style="margin:8px 0 0">⚠️ في تغيير بعد الإقفال عند ${dc.changed_trader_ids.length || 1} تاجر. ${dc.close_date === todayStr() ? 'البوت بيبعتلهم تصحيح.' : 'ما رح ينبعت تصحيح، والتغيير بيبيّن بمطابقتهم الجاية.'}</div>` : ''}</div>`;
+    h += await dpCardAcc();
     h += `<div class="sec"><span>رد على «باسم الله»</span></div><div class="pre" id="dtx">${esc(dayTxt)}</div><div class="btns"><button class="btn l" data-a="share" data-t="dtx">📤 انسخ</button></div>`;
     h += `<div class="sec"><span>مطابقة كل تاجر</span></div>`;
     (r.traders || []).forEach((t, i) => {
@@ -1264,6 +1265,133 @@ function moneyBlock(r){ const m = r.money_received; const cm = m.current_syp_by_
     ${cm.other ? `<div class="kv"><span>غير</span><b>${fmt(cm.other)}</b></div>` : ''}${Object.entries(cu).map(([k, v]) => `<div class="kv"><span>${METH[k] || k} (دولار)</span><b>${fmt(v)} $</b></div>`).join('')}${Object.entries(ct).map(([k, v]) => `<div class="kv"><span>${METH[k] || k} (تركي)</span><b>${fmt(v)} تركي</b></div>`).join('')}${Number(m.old_usd_cleared) ? `<div class="kv"><span>من الدولار القديم</span><b>${fmt(m.old_usd_cleared)} $</b></div>` : ''}</div>`;
 }
 
+// ---------- ورقة الجرد اليومي: طباعة وPDF (رشيد 2/1/2027) ----------
+// الورقة بتنرسم مرة وحدة كصفحات A4 أبيض وأسود، ونفس الصفحات بتروح عالطابعة وعلى ملف الـPDF: الحروف العربية بيشبكها الجهاز نفسه، وبلا أي مكتبة من برّا.
+const DP = {W: 210, H: 295, M: 11, K: 8.66, F: '"Segoe UI",Tahoma,"Noto Sans Arabic","Noto Naskh Arabic",system-ui,sans-serif'};   // مم، وK = نقط بالمم (220 نقطة بالإنش)
+const dpCard = nav => `<div class="sec"><span>ورقة الجرد اليومي</span></div>${nav ? dateNav() : ''}<div class="card" id="dpCard"><p style="margin:0;color:var(--mut)">حمولات يوم ${dmy(S.date)} ودفعاته ومصاريفه، ورصيد كل التجار بآخره.</p>
+  <div class="btns" style="margin-top:8px"><button class="btn" data-a="dpPrint">🖨️ طباعة</button><button class="btn l" data-a="dpPdf">📤 إرسال PDF</button></div></div>`;
+const dpCardAcc = async () => { try { return await rpc('can_export_pdf', {p_plant: S.plant}) ? dpCard() : ''; } catch (_) { return ''; } };
+
+// ترتيب الورقة: بيرجّع صفحات، كل صفحة قائمة أوامر رسم
+function dpLayout(r){
+  const {W, H, M} = DP, R = W - M, CW = W - 2 * M, END = H - 14, pages = []; let pg, y;
+  const day = r.day, dt = dmy(r.date), n0 = v => Number(v || 0);
+  const T = (s, x, yy, o = {}) => pg.push({k: 't', s: String(s), x, y: yy, z: o.z || 3.5, b: !!o.b, a: o.a || 'right', w: o.w || 0});
+  const box = (x, yy, w, h, f, ln) => pg.push({k: 'r', x, y: yy, w, h, f, ln});
+  const line = (yy, t = .15, x = M, w = CW) => pg.push({k: 'l', x, y: yy, w, t});
+  const page = () => { pages.push(pg = []); y = M; if (pages.length > 1) { T(`${r.plant}: تكملة جرد ${dt}`, R, y + 3.5, {z: 3.3, b: 1}); y += 7; } };
+  const need = h => { if (y + h > END) { page(); return true; } };
+  const sec = (t, sub, rows = 1) => { need(16 + Math.min(rows, 3) * 5.9); y += 5; T(t, R, y + 4, {z: 4.4, b: 1}); if (sub) T(sub, M, y + 4, {z: 3.3, a: 'left', w: 110}); y += 6.5; };
+  const none = t => { T(t, R, y + 3.5, {z: 3.5}); y += 6; };
+  const note = t => { need(6); T(t, R, y + 4, {z: 3.2, w: CW}); y += 5.6; };
+  // cols: [عنوان، عرض نسبي، غميق؟]
+  const table = (cols, rows, total) => { const sum = cols.reduce((s, c) => s + c[1], 0), RH = 5.9; let x = R; const xs = cols.map(c => { const w = c[1] / sum * CW, o = {x, w}; x -= w; return o; });
+    const cells = (v, yy, b) => v.forEach((s, i) => { if (s !== '' && s != null) T(s, xs[i].x - 1.2, yy + 4.2, {z: 3.5, b: b || cols[i][2], w: xs[i].w - 2}); });
+    const hd = () => { box(M, y, CW, 6.4, .87); cols.forEach((c, i) => T(c[0], xs[i].x - 1.2, y + 4.4, {z: 3.2, b: 1, w: xs[i].w - 2})); y += 6.4; };
+    hd(); rows.forEach((v, i) => { if (need(RH + (total && i === rows.length - 1 ? 6.4 : 0))) hd(); cells(v, y); y += RH; line(y); });
+    if (total) { if (need(6.4)) hd(); line(y, .5); cells(total, y + .2, 1); y += 6.4; line(y, .5); } };
+
+  const wrap = (t, n) => { const o = ['']; for (const w of String(t || '').split(/\s+/)) { if (o[o.length - 1] && (o[o.length - 1] + ' ' + w).length > n) o.push(w); else o[o.length - 1] += (o[o.length - 1] ? ' ' : '') + w; } return o; };
+  page();
+  T(r.plant, R, y + 5.5, {z: 6, b: 1, w: 105}); T(`${new Date(r.date + 'T12:00:00Z').toLocaleDateString('ar-SY', {weekday: 'long', timeZone: 'UTC'})} ${dt}`, M, y + 5.5, {z: 5.4, b: 1, a: 'left', w: 75}); y += 9;
+  T('الجرد اليومي', R, y + 3.6, {z: 4.2}); T(r.closed_at ? `تسكّر اليوم الساعة ${hm(r.closed_at)}` : 'هاليوم لسا ما تسكّر، والأرقام ممكن تتغيّر', M, y + 3.6, {z: 3.3, a: 'left', w: 100}); y += 6.2; line(y, .6); y += 3;
+  // الخانات: نفس أرقام شاشة «خلصنا اليوم»
+  const rb = day.retail_by_currency || {}, rsy = n0(rb.SYP), pm = day.payments_by_method || {}, pu = day.payments_usd_by_method || {}, pt = day.payments_try_by_method || {}, rk = n0(day.retail_kg), tk = Number(day.total_kg ?? day.kg);
+  const ex = (u, t) => [n0(u) ? `+ ${fmt(u)} $` : '', n0(t) ? `+ ${fmt(t)} تركي` : ''].filter(Boolean).join(' ');
+  const K = [['حمولات', fmt(day.loads), day.not_approved ? `${day.not_approved} بلا موافقة` : ''], ['كيلو طالع', fmt(tk), rk ? `منها مفرق ${fmt(rk)}` : ''], ['جرات', fmt(Math.round(tk / 9.5)), ''], ['فواتير (ل.س)', fmt(n0(day.bills) + rsy), [rsy ? `منها مفرق ${fmt(rsy)}` : '', n0(day.bills_usd) ? `وكمان ${fmt(day.bills_usd)} $` : ''].filter(Boolean).join('، ')],
+    ['شام كاش', fmt(pm.sham_cash || 0), ex(pu.sham_cash, pt.sham_cash)], ['نقدي', fmt(pm.cash || 0), ex(pu.cash, pt.cash)], ['مفرق', Object.entries(rb).map(([c, v]) => fmt(v) + (c === 'SYP' ? '' : ' ' + CURS[c])).join(' + ') || '0', day.retail_waiting ? `${day.retail_waiting} لسا ما انقبض` : ''], ['مصاريف', fmt(day.expenses), '']];
+  const bw = (CW - 9) / 4; K.forEach(([a, b, c], i) => { const x = R - (i % 4) * (bw + 3), yy = y + (i >> 2) * 19.5; box(x - bw, yy, bw, 17, null, .25); T(a, x - 2, yy + 4.4, {z: 3.2, w: bw - 4}); T(b, x - 2, yy + 10.2, {z: 5, b: 1, w: bw - 4}); if (c) T(c, x - 2, yy + 14.8, {z: 3, w: bw - 4}); }); y += 37;
+
+  // الحمولات
+  const L = r.loads, dis = L.some(l => n0(l.discount)), px = l => !l.price ? 'بلا سعر' : l.per_kg ? `${fmt(Math.round(l.price / l.kgc * 100) / 100)}${cTag(l.currency)} للكيلو` : fmt(l.price) + cTag(l.currency);
+  sec('حمولات اليوم', '', L.length);
+  if (!L.length) none('ما في حمولات بهاليوم.');
+  else table([['#', 8], ['الساعة', 14], ['التاجر', 52], ['الكيلو', 24], ['الجرات', 20], ['السعر', 30], ...(dis ? [['الحسم', 18]] : []), ['الفاتورة', 32, 1]],
+    L.map((l, i) => [i + 1, hm(l.at), l.trader, l.kg == null ? 'لسا ما طلعت' : fmt(l.kg), l.kg == null ? '' : fmt(Math.round(l.cylinders * 10) / 10), px(l), ...(dis ? [n0(l.discount) ? fmt(l.discount) + cTag(l.currency) : ''] : []), l.bill == null ? 'بلا موافقة' : fmt(l.bill) + cTag(l.currency)]),
+    ['', '', 'المجموع', fmt(day.kg), fmt(Math.round(day.cylinders * 10) / 10), '', ...(dis ? [''] : []), fmt(day.bills)]);
+  if (n0(day.bills_usd)) note(`وكمان فواتير بالدولار: ${fmt(day.bills_usd)} $.`);
+  // الدفعات
+  const P = r.payments, old = P.filter(p => p.account === 'old_usd'), cy = {SYP: '', USD: ' $', TRY: ' تركي'};
+  sec('الدفعات', '', P.length);
+  if (!P.length) none('ما في دفعات بهاليوم.');
+  else { table([['#', 8], ['التاجر', 60], ['الطريقة', 30], ['المبلغ', 40, 1], ['عن شو', 50]], P.map((p, i) => [i + 1, p.trader, METH[p.method] || p.method, fmt(p.amount) + cy[p.currency], p.pending ? 'بانتظار سعر الصرف' : p.account === 'old_usd' ? `الدولار القديم (${fmt(p.usd_value)} $)` : 'حسابه']));
+    const by = m => [fmt(pm[m] || 0), ex(pu[m], pt[m])].filter(Boolean).join(' ');
+    need(6.4); T(`المجموع: شام كاش ${by('sham_cash')}، نقدي ${by('cash')}${n0(pm.other) || n0(pu.other) || n0(pt.other) ? `، غير ${by('other')}` : ''}`, R - 1.2, y + 4.4, {z: 3.5, b: 1, w: CW}); y += 6.4;
+    if (old.length) note(`مو داخل بالمجموع: ${fmt(old.reduce((s, p) => s + n0(p.usd_value), 0))} $ اندفعت عن الدولار القديم.`); }
+  // المفرق: مجاميع بس، بلا أسماء
+  const Q = r.retail; sec('المفرق', rk ? `كيلو المفرق: ${fmt(rk)}` : '', Q.length);
+  if (!Q.length) none('ما في مفرق بهاليوم.');
+  else table([['الصنف', 46], ['العدد', 26], ['المبلغ', 38, 1], ['منه على حساب تجار', 42], ['لسا ما انقبض', 36]], Q.map(x => { const c = cy[x.currency]; return [x.item || 'غاز', fmt(Math.round(x.qty * 10) / 10) + (x.item ? '' : ' جرة'), fmt(x.total) + c, n0(x.on_account) ? fmt(x.on_account) + c : '', n0(x.waiting) ? fmt(x.waiting) + c : '']; }));
+  // المصاريف
+  const E = r.expenses; sec('المصاريف', '', E.length);
+  if (!E.length) none('ما في مصاريف بهاليوم.');
+  else table([['النوع', 46], ['ملاحظة', 100], ['المبلغ', 42, 1]], E.flatMap(e => wrap(e.note, 62).map((p, i) => i ? ['', p, ''] : [e.type || 'غير', p, fmt(e.amount)])), ['المجموع', '', fmt(day.expenses)]);
+  // الأرصدة
+  const A_ = r.traders; sec(`رصيد كل التجار بآخر يوم ${dt}`, A_.length ? 'لنا = التاجر عليه. لكم = إله عنا.' : '', A_.length);
+  if (!A_.length) none(r.first_day && r.date < r.first_day ? `ما في أرصدة قبل ${dmy(r.first_day)}، لأن البرنامج بلّش هداك اليوم.` : 'ما في تجار.');
+  else { const du = A_.some(t => n0(t.old_usd) > 0), tot = {}; A_.forEach(t => { const b = n0(t.balance), k = (b > 0 ? 'لنا' : 'لكم') + cTag(t.currency); if (balTxt(b, t.currency).t !== 'صافي') tot[k] = (tot[k] || 0) + Math.abs(b); });
+    table([['التاجر', 50], ['الرصيد قبل اليوم', 36], ['عليه اليوم', 28], ['دفع اليوم', 28], ['الرصيد بآخر اليوم', 38, 1], ...(du ? [['دولار قديم', 24]] : [])],
+      A_.map(t => { const c = cTag(t.currency), m = n0(t.plus) || n0(t.paid); return [t.name, m ? balTxt(n0(t.balance) - n0(t.plus) + n0(t.paid), t.currency).t : '', n0(t.plus) ? fmt(t.plus) + c : '', n0(t.paid) ? fmt(t.paid) + c : '', balTxt(t.balance, t.currency).t, ...(du ? [n0(t.old_usd) > 0 ? fmt(t.old_usd) + ' $' : ''] : [])]; }));
+    const u = A_.reduce((s, t) => s + Math.max(0, n0(t.old_usd)), 0), W_ = ['لنا', 'لكم', 'لنا $', 'لكم $'].filter(k => tot[k]).map(k => `${k.replace(' $', '')} ${fmt(Math.round(tot[k] * 100) / 100)}${k.includes('$') ? ' $' : ''}`);
+    need(6.8); T(`المجموع: ${W_.join('، ') || 'صافي'}${u ? `، ودولار قديم لنا ${fmt(u)} $` : ''}`, R - 1.2, y + 4.8, {z: 3.7, b: 1, w: CW}); y += 7; }
+  // رقم الصفحة ووقت الطباعة
+  pages.forEach((p, i) => { pg = p; line(H - 11, .2); T(`صفحة ${i + 1} من ${pages.length}`, W / 2, H - 7, {z: 3.3, b: 1, a: 'center'}); T(`جرد ${dt}`, R, H - 7, {z: 3}); T(`طلعت الورقة ${dmy(dam(r.made_at))} الساعة ${hm(r.made_at)}`, M, H - 7, {z: 3, a: 'left'}); });
+  return pages;
+}
+function dpDraw(ops){
+  const {W, H, K, F} = DP, cv = document.createElement('canvas'); cv.width = Math.round(W * K); cv.height = Math.round(H * K);
+  const c = cv.getContext('2d', {willReadFrequently: true}); c.fillStyle = '#fff'; c.fillRect(0, 0, cv.width, cv.height); c.direction = 'rtl'; c.textBaseline = 'alphabetic';
+  for (const o of ops) {
+    if (o.k === 'r') { if (o.f != null) { const g = Math.round(o.f * 255); c.fillStyle = `rgb(${g},${g},${g})`; c.fillRect(o.x * K, o.y * K, o.w * K, o.h * K); } if (o.ln) { c.strokeStyle = '#000'; c.lineWidth = o.ln * K; c.strokeRect(o.x * K, o.y * K, o.w * K, o.h * K); } }
+    else if (o.k === 'l') { c.fillStyle = o.t < .2 ? '#888' : '#000'; c.fillRect(o.x * K, o.y * K, o.w * K, Math.max(1, o.t * K)); }
+    else { let s = o.s, z = o.z; const set = () => { c.font = `${o.b ? 700 : 400} ${z * K}px ${F}`; }; set(); const mw = o.w * K;
+      if (mw) { while (c.measureText(s).width > mw && z > o.z * .72) { z -= .1; set(); } if (c.measureText(s).width > mw) { while (s.length > 1 && c.measureText(s + '…').width > mw) s = s.slice(0, -1); s += '…'; } }
+      c.fillStyle = '#000'; c.textAlign = o.a; c.fillText(s, o.x * K, o.y * K); }
+  }
+  return cv;
+}
+// PDF بإيدنا: كل صفحة صورة رمادية مضغوطة (بلا خسارة). الأجهزة القديمة يلي ما بتضغط: JPEG
+async function dpImage(cv){
+  const w = cv.width, h = cv.height;
+  if (typeof CompressionStream === 'function') { const d = cv.getContext('2d').getImageData(0, 0, w, h).data, rb = (w + 1) >> 1, o = new Uint8Array(rb * h);
+    for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i += 4) { const v = Math.round(d[i] / 17); o[y * rb + (x >> 1)] |= x & 1 ? v : v << 4; }
+    const z = new Uint8Array(await new Response(new Blob([o]).stream().pipeThrough(new CompressionStream('deflate'))).arrayBuffer()); return {w, h, z, x: '/ColorSpace/DeviceGray/BitsPerComponent 4/Filter/FlateDecode'}; }
+  const b = atob(cv.toDataURL('image/jpeg', .85).split(',')[1]); return {w, h, z: Uint8Array.from(b, c => c.charCodeAt(0)), x: '/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode'};
+}
+function dpPdf(imgs, title){
+  const parts = [], off = []; let len = 0; const enc = new TextEncoder(), put = s => { const b = typeof s === 'string' ? enc.encode(s) : s; parts.push(b); len += b.length; };
+  const obj = (n, d, st) => { off[n] = len; put(`${n} 0 obj\n${d}\n`); if (st) { put('stream\n'); put(st); put('\nendstream\n'); } put('endobj\n'); };
+  const u16 = '<FEFF' + [...title].map(c => c.charCodeAt(0).toString(16).padStart(4, '0')).join('').toUpperCase() + '>', PH = 841.89, hh = (DP.H / 25.4 * 72).toFixed(2);
+  put('%PDF-1.4\n'); put(new Uint8Array([37, 226, 227, 207, 211, 10]));
+  obj(1, `<</Type/Catalog/Pages 2 0 R/Lang(ar)/ViewerPreferences<</Direction/R2L/PrintScaling/None/DisplayDocTitle true>>>>`); obj(2, `<</Type/Pages/Count ${imgs.length}/Kids[${imgs.map((_, i) => `${4 + i * 3} 0 R`).join(' ')}]>>`); obj(3, `<</Title${u16}>>`);
+  imgs.forEach((m, i) => { const n = 4 + i * 3, s = `q 595.28 0 0 ${hh} 0 ${(PH - hh).toFixed(2)} cm /I Do Q`;
+    obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 ${PH}]/Resources<</XObject<</I ${n + 2} 0 R>>>>/Contents ${n + 1} 0 R>>`); obj(n + 1, `<</Length ${s.length}>>`, enc.encode(s));
+    obj(n + 2, `<</Type/XObject/Subtype/Image/Width ${m.w}/Height ${m.h}${m.x}/Length ${m.z.length}>>`, m.z); });
+  const at = len, N = off.length; put(`xref\n0 ${N}\n0000000000 65535 f \n` + off.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<</Size ${N}/Root 1 0 R/Info 3 0 R>>\nstartxref\n${at}\n%%EOF\n`);
+  return new Blob(parts, {type: 'application/pdf'});
+}
+const dpGet = async () => { const r = await rpc('day_sheet', {p_plant: S.plant, p_date: S.date}); return {r, pages: dpLayout(r)}; };
+let dpUrls = [];
+A.dpPrint = b => busy(b, async () => {
+  const {r, pages} = await dpGet(); dpUrls.forEach(u => URL.revokeObjectURL(u)); dpUrls = [];
+  for (const p of pages) { const cv = dpDraw(p); dpUrls.push(URL.createObjectURL(await new Promise(ok => cv.toBlob(ok, 'image/png')))); cv.width = cv.height = 0; }
+  // قواعد الصفحة جوّا #print نفسه، فبتروح لحالها مع أول طباعة تانية
+  $('#print').innerHTML = `<style>@page{size:A4 portrait;margin:0}@media print{#print{padding:0!important}#print img{display:block;width:100%;break-after:page}#print img:last-child{break-after:auto}}</style>` + dpUrls.map(u => `<img src="${u}" alt="">`).join('');
+  await Promise.all([...document.querySelectorAll('#print img')].map(i => i.decode().catch(() => {})));
+  const t = document.title; document.title = `جرد ${r.date}`; window.addEventListener('afterprint', () => { document.title = t; }, {once: true}); window.print();
+});
+const dpFile = async () => { const {r, pages} = await dpGet(), im = []; for (const p of pages) { const cv = dpDraw(p); im.push(await dpImage(cv)); cv.width = cv.height = 0; }
+  return new File([dpPdf(im, `${r.plant}: جرد ${dmy(r.date)}`)], `جرد-${r.date}.pdf`, {type: 'application/pdf'}); };
+const dpCan = f => { try { return matchMedia('(pointer: coarse)').matches && !!navigator.share && navigator.canShare({files: [f]}); } catch (_) { return false; } };
+const dpDown = f => { const a = document.createElement('a'), u = URL.createObjectURL(f); a.href = u; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); toast('نزل الملف ✓'); };
+// الموبايل: شاشة الإرسال (واتساب، حفظ بالملفات…). الكمبيوتر: بينزل الملف دغري
+const dpSend = async f => { try { await navigator.share({files: [f]}); return true; } catch (e) { return e.name === 'AbortError'; } };
+A.dpPdf = b => busy(b, async () => { const f = S.c.dpf = await dpFile(); if (!dpCan(f)) return dpDown(f); if (await dpSend(f)) return;
+  // بعض الموبايلات بدها كبسة جديدة بعد ما يجهز الملف
+  sheet(head('ملف الجرد جاهز') + `<p>${esc(f.name)}</p><div class="btns"><button class="btn" data-a="dpShare">📤 إرسال</button><button class="btn l" data-a="dpSave">⬇️ نزّله عالجهاز</button></div>`); });
+A.dpShare = async () => { if (await dpSend(S.c.dpf)) closeSheet(true); else toast('ما فتحت شاشة الإرسال، نزّله عالجهاز', 1); };
+A.dpSave = () => { dpDown(S.c.dpf); closeSheet(true); };
+
 // ---------- PDF (print) ----------
 function pdfParts(full){
   const p = [['profit', 'الربح وفرق الغاز', profitBlock], ['wh', 'المبيع جملة', whBlock], ['rt', 'المفرق', rtBlock], ['money', 'المصاري اللي وصلت', moneyBlock],
@@ -1291,7 +1419,7 @@ VIEW.mgr.rep = async () => {
   const r = await pvReport(await rpc('report_full', {p_plant: S.plant, p_from: from, p_to: to}), from, to);
   r.stock = pvStock(await gasStock(from, to), r.pvCost);
   S.c.lastRep = {r, from, to, full: true};
-  return stockCard(r.stock) + rangePick(from, to).replace(/data-a="rng"/g, 'data-a="mrng"').replace('data-a="rngGo"', 'data-a="mrngGo"') + profitBlock(r) + salesBlock(r) + purchBlock(r) + expBlock(r) + salBlock(r) + `<button class="btn l w" data-a="pdf">🖨️ تصدير كـ PDF</button>`;
+  return stockCard(r.stock) + dpCard(1) + '<div class="sec"><span>جرد فترة</span></div>' + rangePick(from, to).replace(/data-a="rng"/g, 'data-a="mrng"').replace('data-a="rngGo"', 'data-a="mrngGo"') + profitBlock(r) + salesBlock(r) + purchBlock(r) + expBlock(r) + salBlock(r) + `<button class="btn l w" data-a="pdf">🖨️ تصدير كـ PDF</button>`;
 };
 A.mrng = b => { A.rng(b); S.c.mFrom = S.c.rFrom; S.c.mTo = S.c.rTo; refreshBody(); };
 A.mrngGo = () => { if (val('rf') > val('rt')) return toast('التاريخ الأول لازم يكون قبل التاني', 1); S.c.mFrom = val('rf'); S.c.mTo = val('rt'); refreshBody(); };
@@ -1457,7 +1585,7 @@ A.empSave = async b => { let t = val('mt'); const s = nval('ms'); if (!val('mn')
     closeSheet(true); toast('انحفظ ✓'); refreshBody(); }); };
 
 // ---------- الإعدادات ----------
-const SETS = [['accountant_can_export_pdf', 'المحاسب بيقدر يطلّع PDF'], ['accountant_sets_new_trader_price', 'المحاسب بيحدد سعر التاجر الجديد'], ['accountant_can_change_prices', 'المحاسب بيقدر يغيّر سعر تاجر قديم'], ['qabban_can_record_cash', 'القبّان بيقدر يستلم دفعات نقدي من التجار']];
+const SETS = [['accountant_can_export_pdf', 'المحاسب بيقدر يطبع ويطلّع PDF'], ['accountant_sets_new_trader_price', 'المحاسب بيحدد سعر التاجر الجديد'], ['accountant_can_change_prices', 'المحاسب بيقدر يغيّر سعر تاجر قديم'], ['qabban_can_record_cash', 'القبّان بيقدر يستلم دفعات نقدي من التجار']];
 VIEW.mgr.set = async () => {
   const [st, mems, log, devIds] = await Promise.all([q(sb.from('plant_settings').select('*').eq('plant_id', S.plant)), q(sb.from('plant_members').select('*').eq('plant_id', S.plant)),
     q(sb.from('edit_log').select('*').eq('plant_id', S.plant).order('at', {ascending: false}).limit(200)).then(async l => { await traders(); l = await Promise.all(l.map(pvLog)); return l.filter(realEdit).slice(0, 30); }),
@@ -1490,7 +1618,7 @@ const pvPlants = async () => { let h = '';
 const EF = {amount: 'المبلغ', currency: 'العملة', account: 'الحساب', method: 'الطريقة', pay_date: 'التاريخ', sale_date: 'التاريخ', load_date: 'التاريخ', expense_date: 'التاريخ', purchase_date: 'التاريخ', trader_id: 'التاجر', note: 'الملاحظة', external_ref: 'رقم الإشعار', rate_used: 'سعر الدولار',
   name: 'الاسم', price: 'السعر', price_kg: 'سعر الكيلو', kind: 'النوع', whatsapp_group: 'الغروب', active: 'شغّال', old_usd_debt: 'الدولار القديم', opening_balance: 'الرصيد الأول', driver_name: 'الشوفير', empty_count: 'الفاضي', full_count: 'المليان', empty_weight: 'وزن الفارغ', full_weight: 'وزن القائم',
   discount: 'الحسم', price_per_cylinder: 'سعر الجرة', approved_at: 'الموافقة', verified_at: 'التحقق', bill_sent_at: 'إرسال الفاتورة', buyer_name: 'الشاري', cylinders: 'العدد', kg: 'الكيلو', unit_price: 'السعر', item: 'الغرض', collected: 'المقبوض', monthly_salary: 'الراتب', amount_due: 'المبلغ', tankers: 'الصهاريج', ai_flag: 'علامة حمرا',
-  kg_per_cylinder: 'كيلو الجرة', mismatch_tolerance_cylinders: 'الفرق المسموح', usd_syp: 'الدولار', try_syp: 'التركي', accountant_can_export_pdf: 'PDF للمحاسب', accountant_sets_new_trader_price: 'المحاسب بيسعّر الجديد', accountant_can_change_prices: 'المحاسب بيغيّر السعر', qabban_can_record_cash: 'القبّان بيستلم نقدي'};
+  kg_per_cylinder: 'كيلو الجرة', mismatch_tolerance_cylinders: 'الفرق المسموح', usd_syp: 'الدولار', try_syp: 'التركي', accountant_can_export_pdf: 'الطباعة وPDF للمحاسب', accountant_sets_new_trader_price: 'المحاسب بيسعّر الجديد', accountant_can_change_prices: 'المحاسب بيغيّر السعر', qabban_can_record_cash: 'القبّان بيستلم نقدي'};
 const EV = {cash: 'نقدي', sham_cash: 'شام كاش', other: 'غير', account: 'حساب', current: 'الحالي', old_usd: 'الدولار القديم', SYP: 'ل.س', USD: 'دولار', TRY: 'تركي'};
 const edKeys = (b, a) => Object.keys(a).filter(k => EF[k] && JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null));
 const realEdit = l => l.action !== 'UPDATE' || !l.before || !l.after || edKeys(l.before, l.after).length > 0;

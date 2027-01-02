@@ -318,7 +318,7 @@ function vLogin(msg){
   ${msg ? `<div class="banner r">${esc(msg)}</div>` : ''}
   <form id="lf"><label class="f"><span>اسم المستخدم</span><input class="i" id="lu" autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" value="${esc(localStorage.lastUser || '')}" required></label>
   <label class="f"><span>كلمة السر</span><input class="i" id="lp" type="password" autocomplete="current-password" dir="ltr" required></label>
-  <button class="btn w" id="lb">دخول</button></form></div>`;
+  <button class="btn w" id="lb">دخول</button><button type="button" class="btn l w" data-a="pvForgot" style="margin-top:8px">نسيت كلمة السر؟</button></form></div>`;
   $('#lf').onsubmit = async e => { e.preventDefault(); const b = $('#lb'); b.disabled = true; b.textContent = 'لحظة…';
     try { const u = $('#lu').value; await pvSignIn(u, $('#lp').value);
       localStorage.lastUser = u.trim(); await boot(); }
@@ -1645,12 +1645,14 @@ async function pvMaster(email, pw){ const k = await crypto.subtle.importKey('raw
 return new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: await crypto.subtle.digest('SHA-256', pvU('gas-plant-v1|' + email)), iterations: PV_ITER}, k, 256)); }
 const pvAuth = async m => 'Gp1!' + pvB(await pvHkdf(m, new Uint8Array(32), 'login', 32)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
 const pvAes = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
-const pvKid = async dek => [...await pvHkdf(dek, new Uint8Array(32), 'id', 8)].map(x => x.toString(16).padStart(2, '0')).join('');
-async function pvWrap(dek, secret, kind){ const salt = pvRnd(16), iv = pvRnd(12);
-const ct = await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: pvU(`${kind}|${S.plant}`)}, await pvAes(await pvHkdf(secret, salt, kind, 32)), dek);
-return {v: '1:' + await pvKid(dek), salt: pvB(salt), iv: pvB(iv), ct: pvB(ct)}; }
-async function pvUnwrap(w, secret, kind){ if (!w) return null;
-try { return new Uint8Array(await crypto.subtle.decrypt({name: 'AES-GCM', iv: pvD(w.iv), additionalData: pvU(`${kind}|${S.plant}`)}, await pvAes(await pvHkdf(secret, pvD(w.salt), kind, 32)), pvD(w.ct))); } catch (_) { return null; } }
+const pvHex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const pvKid = async dek => pvHex(await pvHkdf(dek, new Uint8Array(32), 'id', 8));
+const pvProof = k => pvHkdf(k, new Uint8Array(32), 'forgot', 32);
+async function pvWrap(dek, secret, kind, plant){ const salt = pvRnd(16), iv = pvRnd(12);
+const ct = await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: pvU(`${kind}|${plant || S.plant}`)}, await pvAes(await pvHkdf(secret, salt, kind, 32)), dek);
+return {v: '1:' + await pvKid(dek), salt: pvB(salt), iv: pvB(iv), ct: pvB(ct), ...(kind === 'code' ? {h: pvHex(await crypto.subtle.digest('SHA-256', await pvProof(secret)))} : {})}; }
+async function pvUnwrap(w, secret, kind, plant){ if (!w) return null;
+try { return new Uint8Array(await crypto.subtle.decrypt({name: 'AES-GCM', iv: pvD(w.iv), additionalData: pvU(`${kind}|${plant || S.plant}`)}, await pvAes(await pvHkdf(secret, pvD(w.salt), kind, 32)), pvD(w.ct))); } catch (_) { return null; } }
 const PV_ABC = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
 const pvCode = () => { const r = pvRnd(24); let s = ''; for (let i = 0; i < 24; i++) s += (i && i % 4 === 0 ? '-' : '') + PV_ABC[r[i] & 31]; return s; };
 const pvCodeKey = s => pvU(normDigits(s).toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, ''));
@@ -1709,11 +1711,29 @@ const pvMissing = e => e && (e.code === 'PGRST202' || /could not find the functi
 async function pvSignIn(u, pw){ const email = toEmail(u), temp = PV.temp === email; PV.master = null; PV.given = null; let own = false;
 try { own = await rpc('login_own', {p_email: email}); } catch (e) { if (!pvMissing(e)) throw e; }
 if (own && !temp) { if (!pvOK()) throw new Error('هالمتصفح قديم. حدّثه أو افتح البرنامج من كروم.');
-const m = await pvMaster(email, pw), {error} = await sb.auth.signInWithPassword({email, password: await pvAuth(m)}); if (error) { if (/invalid login credentials/i.test(error.message || '')) pvTempBtn(email); throw error; } PV.master = m; return; }
+const m = await pvMaster(email, pw), {error} = await sb.auth.signInWithPassword({email, password: await pvAuth(m)}); if (error) throw error; PV.master = m; return; }
 await q(sb.auth.signInWithPassword({email, password: pw})); PV.given = pw; PV.temp = null; }
-function pvTempBtn(email){ if ($('#pvtmp') || !$('#lf')) return; $('#lf').insertAdjacentHTML('beforeend', `<button type="button" class="btn l w" id="pvtmp" data-a="pvTemp" data-e="${esc(email)}" style="margin-top:8px">نسيتها، ومعي كلمة سر مؤقتة من رشيد</button>`); }
-A.pvTemp = b => { PV.temp = b.dataset.e; b.remove(); $('#lp').value = ''; $('#lp').focus(); toast('اكتب كلمة السر المؤقتة'); };
-async function pvLoad(){ if (S.role !== 'manager' && S.role !== 'ai_agent') return PV.info = null; try { return PV.info = await rpc('privacy_info', {p_plant: S.plant}); } catch (e) { if (pvMissing(e)) return PV.info = null; throw e; } }
+A.pvForgot = () => { const u = $('#lu') ? $('#lu').value : S.user ? S.user.email : ''; vForgot(u); };
+A.pvBackIn = () => { PV.temp = null; if (S.user) choosePlant(S.plant); else vLogin(); };
+A.pvTemp = () => { const u = $('#pvu').value; if (!u.trim()) return toast('اكتب اسم المستخدم أول', 1); S.user = null; vLogin(); PV.temp = toEmail(u); $('#lu').value = u; $('#lp').focus(); toast('اكتب كلمة السر المؤقتة'); };
+function vForgot(u){ if (!pvOK()) return toast('هالمتصفح قديم. حدّثه أو افتح البرنامج من كروم.', 1);
+pvPage(`<h1>نسيت كلمة السر؟</h1><p>هالصفحة لمدير المعمل. اكتب رمز الاسترجاع يلي خبّيته، وحط كلمة سر جديدة، وبتفوت دغري.</p>
+<form id="pvf"><label class="f"><span>اسم المستخدم</span><input class="i" id="pvu" autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" value="${esc(u || '')}" required></label>
+<label class="f"><span>رمز الاسترجاع</span><input class="i" id="pvk" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
+${pvPw('pv1', 'كلمة السر الجديدة (10 خانات أو أكتر، حروف وأرقام)', 'new-password')}${pvPw('pv2', 'اكتبها مرة تانية', 'new-password')}${pvEye('pv1,pv2')}<button class="btn w" id="pvb">احفظها وفوّتني</button></form>
+<button type="button" class="btn l w" data-a="pvBackIn" style="margin-top:8px">رجوع</button>
+<p style="color:var(--mut);margin-top:14px">ما معك الرمز؟ احكي مع رشيد ليعطيك كلمة سر مؤقتة. إذا إنت مو المدير، احكي مع مدير المعمل.</p>
+<button type="button" class="btn l w" data-a="pvTemp">معي كلمة سر مؤقتة</button>`);
+$('#pvf').onsubmit = e => { e.preventDefault(); const typed = $('#pvu').value.trim(), email = toEmail(typed), p = $('#pv1').value, k = pvCodeKey($('#pvk').value), bad = pvBad(p, $('#pv2').value, email);
+if (k.length !== 24) return toast('الرمز 24 خانة. تأكد إنك كتبته كله', 1); if (bad) return toast(bad, 1);
+busy($('#pvb'), async () => { const proof = pvHex(await pvProof(k)), yes = r => { if (r && r.ok) return r; throw new Error(r && r.wait ? 'جرّبت كتير. استنى ربع ساعة وجرّب من جديد' : 'الاسم أو الرمز غلط. تأكد من التنين'); };
+const c = yes(await again(() => rpc('code_check', {p_email: email, p_proof: proof}))), dek = await pvUnwrap(c.code_wrap, k, 'code', c.plant); if (!dek) throw new Error('الاسم أو الرمز غلط. تأكد من التنين');
+const m = await pvMaster(email, p), w = await pvWrap(dek, m, 'pw', c.plant), back = await pvUnwrap(w, m, 'pw', c.plant); if (!back || pvB(back) !== pvB(dek)) throw new Error('ما زبط القفل، جرّب كمان مرة');
+const pass = await pvAuth(m); yes(await again(() => rpc('code_reset', {p_email: email, p_proof: proof, p_password: pass, p_wrap: w})));
+S.user = null; await pvForget(); await q(sb.auth.signInWithPassword({email, password: pass})); PV.master = m; PV.temp = null; localStorage.lastUser = typed; localStorage.plant = c.plant;
+toast('صارت عندك كلمة سر جديدة ✓ ورمزك ما تغيّر'); await boot(); }); }; }
+async function pvKicked(){ S.user = null; await pvForget(); sb.auth.signOut({scope: 'local'}).catch(() => {}); vLogin('كلمة السر تغيّرت من جهاز تاني. ادخل بالجديدة.'); }
+async function pvLoad(){ if (S.role !== 'manager' && S.role !== 'ai_agent') return PV.info = null; PV.at = Date.now(); try { return PV.info = await rpc('privacy_info', {p_plant: S.plant}); } catch (e) { if (pvMissing(e)) return PV.info = null; if (/SESSION_RESET/.test(e.message || '')) { await pvKicked(); throw new Error('كلمة السر تغيّرت من جهاز تاني. ادخل بالجديدة.'); } throw e; } }
 async function pvBoot(){ let i = await pvLoad(); PV.on = !!i && i.state !== 'off'; PV.owner = !!i && i.owner;
 if (!PV.on || !PV.owner) { if (!PV.want) PV.master = PV.given = null; PV.key = null; return true; }
 if (!pvOK()) { vLogin('هالمتصفح قديم وما بيقدر يقفل أرقامك. حدّثه أو افتح البرنامج من كروم.'); return false; }
@@ -1732,7 +1752,7 @@ const pvPage = h => { closeSheet(true); $('#root').innerHTML = `<div class="logi
 const pvPw = (id, l, ac) => `<label class="f"><span>${l}</span><input class="i" id="${id}" type="password" autocomplete="${ac}" dir="ltr" required></label>`;
 const pvEye = ids => `<label class="sw" style="border:0"><span>بيّن كلمة السر</span><input type="checkbox" data-eye="${ids}"></label>`;
 document.addEventListener('change', e => { const x = e.target.dataset && e.target.dataset.eye; if (x) x.split(',').forEach(i => { const el = document.getElementById(i); if (el) el.type = e.target.checked ? 'text' : 'password'; }); });
-function pvBad(p, p2){ const u = (S.user.email || '').split('@')[0].toLowerCase(), s = normDigits(p).toLowerCase();
+function pvBad(p, p2, email){ const u = (email || S.user.email || '').split('@')[0].toLowerCase(), s = normDigits(p).toLowerCase();
 if (s.length < 10) return 'كلمة السر قصيرة. لازم 10 خانات أو أكتر'; if (!/\d/.test(s) || !/[^\d\s\W_]|[؀-ۿ]/.test(s.replace(/[٠-٩۰-۹]/g, ''))) return 'لازم يكون فيها حروف وأرقام سوا';
 if (new Set(s).size < 5) return 'كلمة السر سهلة كتير، اختار غيرها'; if (u && s.replace(/[\d\W_]/g, '') === u) return 'لا تحط اسم المستخدم كلمة سر'; if (PV.given && normDigits(PV.given).toLowerCase() === s) return 'هي كلمة السر يلي عطيناك ياها. اختار وحدة غيرها'; if (p !== p2) return 'الكلمتين مو متل بعض'; return ''; }
 const pvBack = () => PV.want ? '<button type="button" class="btn l w" data-a="pvCancel" style="margin-top:8px">رجوع</button>' : '<button type="button" class="btn l w" data-a="logout" style="margin-top:8px">اطلع من الحساب</button>';
@@ -1754,7 +1774,7 @@ function vAskPw(why, next){ pvPage(`<h1>اكتب كلمة سرك</h1><p>${why}</
 $('#pvf').onsubmit = e => { e.preventDefault(); busy($('#pvb'), async () => { const m = await pvMaster(S.user.email, $('#pv0').value); await q(sb.auth.signInWithPassword({email: S.user.email, password: await pvAuth(m)})); PV.master = m; await next(); }); }; }
 function vCode(mode){ if (!PV.master && mode !== 'new') return vAskPw('حتى نكمّل تجهيز القفل.', () => vCode(mode));
 const code = pvCode(); let dek = mode === 'new' ? PV.key : pvRnd(32);
-pvPage(`<h1>رمز الاسترجاع تبعك</h1>${mode === 'enable' ? pvStep(2) : ''}<p>إذا نسيت كلمة السر، هالرمز بيرجّعلك أرقامك. طلع عشوائي على جهازك، وما حدا بيعرفه غيرك. <b>بيبيّن هالمرة بس.</b></p>
+pvPage(`<h1>رمز الاسترجاع تبعك</h1>${mode === 'enable' ? pvStep(2) : ''}<p>إذا نسيت كلمة السر، اكبس «نسيت كلمة السر؟» واكتب هالرمز، وبتحط وحدة جديدة. طلع عشوائي على جهازك، وما حدا بيعرفه غيرك. <b>بيبيّن هالمرة بس.</b></p>
 <div class="card" style="text-align:center"><button type="button" id="pvc" class="n" style="all:unset;cursor:pointer;display:block;direction:ltr;font:700 22px/1.8 ui-monospace,Consolas,monospace;user-select:all" aria-label="انسخ الرمز">${code.slice(0, 14)}<br>${code.slice(15)}</button>
 <button type="button" class="btn a" id="pvcp" style="margin-top:8px">📋 انسخ</button></div>
 ${pvRed('خبّي هالرمز بمكان آمن، مو بس على هالموبايل. لا تبعته لحدا، ولا لإلنا. إذا ضاع هو وكلمة السر سوا، بيانات الأرباح ما بترجع.')}
@@ -1783,7 +1803,7 @@ for (const l of R.l) { if (l.enc) { const v = await need('l', l); o.l.push({id: 
 function vUnlock(byCode){ const i = PV.info;
 pvPage(`<h1>افتح أرقامك</h1><p>${byCode ? 'كلمة السر تغيّرت، فالأرقام بتنفتح برمز الاسترجاع.' : 'أرقام الربح مقفولة على هالجهاز.'}</p>
 <form id="pvf">${byCode ? `<label class="f"><span>رمز الاسترجاع</span><input class="i" id="pvk" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>${PV.master ? '' : pvPw('pv0', 'كلمة السر الحالية', 'current-password')}` : pvPw('pv0', PV.master ? 'كلمة السر القديمة' : 'كلمة السر', 'current-password') + pvEye('pv0')}<button class="btn w" id="pvb">افتح</button></form>
-<button class="btn l w" data-a="${byCode ? 'pvByPw' : 'pvByCode'}" style="margin-top:8px">${byCode ? (PV.master ? 'معي كلمة السر القديمة' : 'معي كلمة السر') : 'معي رمز الاسترجاع'}</button>${byCode ? '<button class="btn l w" data-a="pvLost" style="margin-top:8px">ضاعوا التنين</button>' : ''}
+<button class="btn l w" data-a="${byCode ? 'pvByPw' : 'pvByCode'}" style="margin-top:8px">${byCode ? (PV.master ? 'معي كلمة السر القديمة' : 'معي كلمة السر') : 'معي رمز الاسترجاع'}</button>${PV.master ? '' : '<button class="btn l w" data-a="pvForgot" style="margin-top:8px">نسيت كلمة السر؟</button>'}${byCode ? '<button class="btn l w" data-a="pvLost" style="margin-top:8px">ضاعوا التنين</button>' : ''}
 <button class="btn l w" data-a="pvSkip" style="margin-top:8px">كمّل بلا أرقام الربح هلق</button>`);
 $('#pvf').onsubmit = e => { e.preventDefault(); busy($('#pvb'), async () => { let d;
 if (!byCode) { const m = await pvMaster(S.user.email, $('#pv0').value); d = await pvUnwrap(i.wrap, m, 'pw') || await pvUnwrap(i.next_wrap, m, 'pw'); if (!d) throw new Error('كلمة السر غلط'); if (PV.master) await rpc('privacy_set_wrap', {p_plant: S.plant, p_wrap: await pvWrap(d, PV.master, 'pw')}); }
@@ -1798,7 +1818,7 @@ const pvWhen = t => new Date(t).toLocaleString('en-GB', {timeZone: 'Asia/Damascu
 const pvOpenNow = () => !!(PV.info && PV.info.open_until && Date.parse(PV.info.open_until) > Date.now());
 const pvCanEdit = () => !PV.on || PV.owner;
 const pvLocked = () => `<div class="card" id="pvL" style="text-align:center"><div style="font-size:34px">🔒</div><b>أرقام المدير مقفولة</b><p style="color:var(--mut)">الأرباح وشراء الغاز والرواتب بيشوفهم مدير المعمل بس. إذا بده تشوفهم، بيفتحلك إذن ليوم من إعداداته.</p></div>`;
-const PV_LOG = {on: 'انقفلت الأرقام', off: 'انفك القفل', open: 'انفتح الإذن ليوم', close: 'تسكّر الإذن', expired: 'خلص اليوم وتسكّر الإذن لحاله', read: 'فات وشاف الأرقام', password: 'تغيّرت كلمة السر', code_used: 'انفتحت الأرقام على جهاز من جديد', new_code: 'طلع رمز استرجاع جديد', restart: 'بلّش بمفتاح جديد'};
+const PV_LOG = {on: 'انقفلت الأرقام', off: 'انفك القفل', open: 'انفتح الإذن ليوم', close: 'تسكّر الإذن', expired: 'خلص اليوم وتسكّر الإذن لحاله', read: 'فات وشاف الأرقام', password: 'تغيّرت كلمة السر', code_used: 'انفتحت الأرقام على جهاز من جديد', new_code: 'طلع رمز استرجاع جديد', restart: 'بلّش بمفتاح جديد', code_reset: 'حط كلمة سر جديدة بالرمز', code_bad: 'حدا جرّب رمز غلط بصفحة «نسيت كلمة السر؟»'};
 function pvCard(){ const i = PV.info; if (!i || !i.owner) return ''; const sec = '<div class="sec"><span>خصوصية أرقامك</span></div>';
 if (i.state === 'off') return sec + `<div class="card" id="pvS"><b>قفل أرقام الربح</b><p style="color:var(--mut);margin:4px 0 10px">أسعار شراء الغاز والرواتب بينقفلوا على جهازك، فما حدا بيشوف ربحك غيرك، ولا رشيد ولا الذكاء الصناعي، إلا إذا فتحت الإذن.</p><button class="btn a w" data-a="pvStart">🔒 اقفل أرقام الربح</button></div>`;
 const on = pvOpenNow();
@@ -1815,7 +1835,8 @@ A.pvPwd = () => { if (!PV.key) return toast('افتح أرقامك أول', 1); 
 A.pvPwdGo = b => { const p = $('#pw1').value, bad = pvBad(p, $('#pw2').value); if (bad) return toast(bad, 1); return busy(b, async () => { const m = await pvMaster(S.user.email, $('#pw0').value); if (!await pvUnwrap(PV.info.wrap, m, 'pw')) throw new Error('كلمة السر الحالية غلط'); await q(sb.auth.signInWithPassword({email: S.user.email, password: await pvAuth(m)})); await pvChange(p); PV.master = null; closeSheet(true); toast('تغيّرت كلمة السر ✓ رمز الاسترجاع نفسه ما تغيّر'); refreshBody(); }); };
 A.pvOff = async b => { if (!PV.key) return toast('افتح أرقامك أول', 1); if (!await ask('نفك القفل نهائياً؟<br><span style="font-size:15px;font-weight:400">أسعار شراء الغاز والرواتب بيرجعوا مكشوفين بالقاعدة، ورشيد والذكاء الصناعي بيصيروا يشوفوهم.</span>', 'فك القفل', 1)) return;
 await busy(b, async () => { const R = await rpc('privacy_rows', {p_plant: S.plant}); await rpc('privacy_disable', {p_plant: S.plant, p_fp: R.fp, p_rows: await pvUnlockAll(R)}); await pvForget(); toast('انفك القفل'); choosePlant(S.plant); }); };
-function pvWrapViews(){ for (const k of Object.keys(VIEW.mgr)) { const f = VIEW.mgr[k]; VIEW.mgr[k] = async () => {
+function pvWrapViews(){ for (const a of ['qabban', 'acc']) for (const k of Object.keys(VIEW[a])) { const f = VIEW[a][k]; VIEW[a][k] = async () => { if (PV.on && PV.owner && Date.now() - (PV.at || 0) > 6e4) await pvLoad(); return f(); }; }
+for (const k of Object.keys(VIEW.mgr)) { const f = VIEW.mgr[k]; VIEW.mgr[k] = async () => {
 const was = PV.on; await pvLoad(); const now = !!PV.info && PV.info.state !== 'off'; if (now !== was || (PV.info && PV.info.must_change) || (now && PV.owner && PV.key && PV.kid !== ((PV.info.code_wrap || {}).v || '').slice(2))) { choosePlant(S.plant); return '<div class="spin"></div>'; }
 if (!now) return f(); if (!PV.owner) return pvOpenNow() ? `<div class="banner">المدير فتح الإذن لحد ${pvWhen(PV.info.open_until)}. للقراءة بس، وبينكتب عنده إنك فتت.</div>` + await f() : pvLocked() + (k === 'set' ? await pvPlants() : '');
 if (!PV.key && k !== 'set') return `<div class="card" style="text-align:center"><div style="font-size:34px">🔒</div><b>أرقامك مقفولة على هالجهاز</b><button class="btn a w" data-a="pvUnlock" style="margin-top:10px">افتحها</button></div>`;

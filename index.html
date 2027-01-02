@@ -1372,17 +1372,32 @@ function dpPdf(imgs, title){
 }
 const dpGet = async () => { const r = await rpc('day_sheet', {p_plant: S.plant, p_date: S.date}); return {r, pages: dpLayout(r)}; };
 let dpUrls = [];
+// الآيفون: شاشة الطباعة ما بتفتح من أيقونة البرنامج (window.print ما بتعمل شي ولا بتعطي خطأ)، فمنروح على ملف الـPDF وشاشة الإرسال، وفيها «طباعة» واختيار الطابعة
+const dpIOS = () => /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const dpShares = f => { try { return !!navigator.share && navigator.canShare({files: [f]}); } catch (_) { return false; } };
+const dpHow = async () => {
+  sheet(head('طباعة الجرد') + '<p id="dpHow">عم جهّز الورقة…</p>'); let f; try { f = S.c.dpf = await dpFile(); } catch (e) { if ($('#dpHow')) closeSheet(true); throw e; }
+  if (!$('#dpHow')) return; const ios = dpIOS(), sh = dpShares(f), li = [sh ? 'اكبس «اختار الطابعة» تحت.' : 'اكبس «نزّل الورقة» تحت، وافتح الملف.',
+    sh ? (ios ? 'بتفتح شاشة الإرسال: نزّل فيها لتحت واكبس «طباعة» (Print).' : 'بتفتح شاشة الإرسال: اكبس «طباعة» (Print). إذا ما لقيتها، نزّل الورقة وافتحها واطبعها من القائمة.') : 'من قائمة الملف اكبس «طباعة» (Print).', 'اختار طابعتك واكبس «طباعة».'];
+  setSheet(head('طباعة الجرد') + `<div id="dpHow"><p>الورقة جاهزة. ${ios || sh ? 'لازم الموبايل والطابعة يكونوا على نفس الواي فاي.' : ''}</p><ol style="margin:0;padding-inline-start:22px;line-height:1.9">${li.map(x => `<li>${x}</li>`).join('')}</ol>
+    <div class="btns" style="margin-top:12px">${sh ? '<button class="btn" data-a="dpPick">🖨️ اختار الطابعة</button>' : ''}${sh && ios ? '' : `<button class="btn ${sh ? 'l' : ''}" data-a="dpSave">⬇️ نزّل الورقة</button>`}</div></div>`);
+};
+A.dpPick = async () => { try { await navigator.share({files: [S.c.dpf]}); closeSheet(true); } catch (e) { if (e.name !== 'AbortError') toast('ما فتحت شاشة الإرسال، جرّب زر «إرسال PDF»', 1); } };
+// فتحت شاشة الطباعة ولا لأ؟ إذا ما بيّن شي خلال ثانيتين ونص: طريق الـPDF
+const dpPrinted = () => new Promise(ok => { const ev = [[window, 'beforeprint'], [window, 'afterprint'], [window, 'blur'], [document, 'visibilitychange']]; let t; const end = v => { clearTimeout(t); ev.forEach(([o, n]) => o.removeEventListener(n, yes)); ok(v); }, yes = () => end(true);
+  ev.forEach(([o, n]) => o.addEventListener(n, yes)); t = setTimeout(() => end(false), 2500); try { window.print(); } catch (_) { end(false); } });
 A.dpPrint = b => busy(b, async () => {
+  if (dpIOS()) return dpHow();
   const {r, pages} = await dpGet(); dpUrls.forEach(u => URL.revokeObjectURL(u)); dpUrls = [];
   for (const p of pages) { const cv = dpDraw(p); dpUrls.push(URL.createObjectURL(await new Promise(ok => cv.toBlob(ok, 'image/png')))); cv.width = cv.height = 0; }
   // قواعد الصفحة جوّا #print نفسه، فبتروح لحالها مع أول طباعة تانية
   $('#print').innerHTML = `<style>@page{size:A4 portrait;margin:0}@media print{#print{padding:0!important}#print img{display:block;width:100%;break-after:page}#print img:last-child{break-after:auto}}</style>` + dpUrls.map(u => `<img src="${u}" alt="">`).join('');
   await Promise.all([...document.querySelectorAll('#print img')].map(i => i.decode().catch(() => {})));
-  const t = document.title; document.title = `جرد ${r.date}`; window.addEventListener('afterprint', () => { document.title = t; }, {once: true}); window.print();
+  const t = document.title; document.title = `جرد ${r.date}`; const back = () => { document.title = t; }; window.addEventListener('afterprint', back, {once: true}); if (await dpPrinted()) return; back(); await dpHow();
 });
 const dpFile = async () => { const {r, pages} = await dpGet(), im = []; for (const p of pages) { const cv = dpDraw(p); im.push(await dpImage(cv)); cv.width = cv.height = 0; }
   return new File([dpPdf(im, `${r.plant}: جرد ${dmy(r.date)}`)], `جرد-${r.date}.pdf`, {type: 'application/pdf'}); };
-const dpCan = f => { try { return matchMedia('(pointer: coarse)').matches && !!navigator.share && navigator.canShare({files: [f]}); } catch (_) { return false; } };
+const dpCan = f => { try { return matchMedia('(pointer: coarse)').matches && dpShares(f); } catch (_) { return false; } };
 const dpDown = f => { const a = document.createElement('a'), u = URL.createObjectURL(f); a.href = u; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000); toast('نزل الملف ✓'); };
 // الموبايل: شاشة الإرسال (واتساب، حفظ بالملفات…). الكمبيوتر: بينزل الملف دغري
 const dpSend = async f => { try { await navigator.share({files: [f]}); return true; } catch (e) { return e.name === 'AbortError'; } };

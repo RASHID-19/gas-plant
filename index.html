@@ -320,11 +320,11 @@ function vLogin(msg){
   <label class="f"><span>كلمة السر</span><input class="i" id="lp" type="password" autocomplete="current-password" dir="ltr" required></label>
   <button class="btn w" id="lb">دخول</button></form></div>`;
   $('#lf').onsubmit = async e => { e.preventDefault(); const b = $('#lb'); b.disabled = true; b.textContent = 'لحظة…';
-    try { const u = $('#lu').value; await q(sb.auth.signInWithPassword({email: toEmail(u), password: $('#lp').value}));
+    try { const u = $('#lu').value; await pvSignIn(u, $('#lp').value);
       localStorage.lastUser = u.trim(); await boot(); }
     catch (er) { b.disabled = false; b.textContent = 'دخول'; toast(errMsg(er), 1); } };
 }
-async function logout(){ if (!await ask('بدك تطلع من الحساب؟', 'اطلع')) return; await sb.auth.signOut(); S.user = null; S.c = {}; vLogin(); }
+async function logout(){ if (!await ask('بدك تطلع من الحساب؟' + (PV.on && PV.owner && PV.key ? '<br><span style="font-size:15px;font-weight:400">لترجع تشوف أرباحك، لازم كلمة السر أو رمز الاسترجاع. تأكد إنهم معك.</span>' : ''), 'اطلع')) return; await pvForget(); await sb.auth.signOut(); S.user = null; S.c = {}; vLogin(); }
 
 async function boot(){
   const {data} = await sb.auth.getSession();
@@ -340,7 +340,7 @@ function choosePlant(id){
   S.plant = id; localStorage.plant = id; const m = mem(); S.role = m.role; S.c = {};
   const apps = appsFor(S.role); if (!apps.length) return vLogin('هالحساب ما إلو برنامج هون.');
   S.app = apps.includes(localStorage.app) ? localStorage.app : (apps.includes('acc') ? 'acc' : apps[0]);
-  render();
+  return pvBoot().then(ok => { if (ok) render(); }, e => vLogin(errMsg(e)));
 }
 
 // البرنامج بيضل مفتوح لبعد نص الليل: إذا كان واقف على «اليوم» بينتقل لليوم الجديد (28/12)
@@ -1288,8 +1288,8 @@ A.pdfGo = () => {
 // =====================================================================
 VIEW.mgr.rep = async () => {
   const to = S.c.mTo || todayStr(), from = S.c.mFrom || monthStart(to);
-  const r = await rpc('report_full', {p_plant: S.plant, p_from: from, p_to: to});
-  r.stock = await gasStock(from, to);
+  const r = await pvReport(await rpc('report_full', {p_plant: S.plant, p_from: from, p_to: to}), from, to);
+  r.stock = pvStock(await gasStock(from, to), r.pvCost);
   S.c.lastRep = {r, from, to, full: true};
   return stockCard(r.stock) + rangePick(from, to).replace(/data-a="rng"/g, 'data-a="mrng"').replace('data-a="rngGo"', 'data-a="mrngGo"') + profitBlock(r) + salesBlock(r) + purchBlock(r) + expBlock(r) + salBlock(r) + `<button class="btn l w" data-a="pdf">🖨️ تصدير كـ PDF</button>`;
 };
@@ -1312,7 +1312,7 @@ function stockCard(k){
     <div style="text-align:right"><div class="kv"><span>كان عنا أول ${dmy(y.from)}</span><b>${nn(y.open)}</b></div><div class="kv"><span>+ اشترينا</span><b>${fmt(y.bought)}</b></div><div class="kv"><span>− طلع (حمولات ومفرق)</span><b>${fmt(y.out)}</b></div>
     ${Number(y.late) ? `<div class="kv"><span>− حمولة من قبل البداية انوزنت بعدها</span><b>${fmt(y.late)}</b></div>` : ''}${Number(y.fixed) ? `<div class="kv"><span>فرق التصحيح</span><b>${nn(y.fixed, 1)}</b></div>` : ''}</div>
     ${k.waiting ? `<small style="color:var(--mut);display:block;margin-top:6px">${k.waiting === 1 ? 'في حمولة' : k.waiting === 2 ? 'في حمولتين' : `في ${k.waiting} حمولات`} لسا بلا وزن مليان، ${k.waiting === 1 ? 'بتنطرح لما تنوزن' : 'بينطرحوا لما ينوزنوا'}.</small>` : ''}
-    <button class="btn l s" style="margin-top:8px" data-a="stFix">✏️ صحّح الرقم</button></div>`;
+    ${pvCanEdit() ? '<button class="btn l s" style="margin-top:8px" data-a="stFix">✏️ صحّح الرقم</button>' : ''}</div>`;
 }
 const countsBlock = k => k && k.counts && k.counts.length ? `<div class="sec"><span>تصحيحات الرقم</span></div>` + k.counts.map(c => `<div class="row stc"><div class="rb"><b>${nn(c.before)} ← ${fmt(c.kg)}</b><small>${dmy(dam(c.at))} ${hm(c.at)}${c.by ? ' · ' + esc(c.by) : ''}</small></div><div class="amt">${nn(c.diff, 1)}<small>${Number(c.diff) < 0 ? 'نقص' : Number(c.diff) > 0 ? 'زيادة' : 'بلا فرق'}</small></div></div>`).join('') : '';
 // بجرد الفترة: «ضل عنا آخر الفترة» من نفس الحساب بدل «فرق الغاز»، حتى ما يطلع رقمين مختلفين
@@ -1352,7 +1352,7 @@ A.stSave = async b => { const d = val('std'), v = nval('stk1'); if (!d) return t
 function profitBlock(r){
   const np = Number(r.net_profit), buy = Number((r.purchases || {}).count) > 0, gp = gasPer(r), gasOk = gp ? !(gp.no_price && Number(gp.cost_kg)) : buy, sal = Number(r.salaries) > 0, miss = [...(gasOk ? [] : ['شراء الغاز']), ...(sal ? [] : ['الرواتب'])], unc = uncTxt(r);
   return `<div class="card" style="text-align:center" id="npC"><span style="color:var(--mut)">${miss.length ? 'المبيع ناقص يلي انكتب من المصاريف (ل.س)' : 'صافي الربح (ل.س)'}</span><div class="big" style="font-size:30px;color:${np < 0 ? 'var(--r)' : miss.length || (gp && Number(gp.short_kg)) ? 'inherit' : 'var(--g)'}">${fmt(np)}</div>
-    <small style="color:var(--mut)">${miss.length ? `هاد مو الربح. ما انكتب بهالفترة: ${miss.join('، ')}.` : `المبيع − ${gp ? 'حق الغاز يلي طلع' : 'شراء الغاز'} − المصاريف − الرواتب`}</small>${unc ? `<br><small style="color:var(--mut)">مو محسوب فيه مفرق ${unc}.</small>` : ''}</div>${costBlock(r)}
+    <small style="color:var(--mut)">${miss.length ? `هاد مو الربح. ما انكتب بهالفترة: ${miss.join('، ')}.` : `المبيع − ${gp ? 'حق الغاز يلي طلع' : 'شراء الغاز'} − المصاريف − الرواتب`}</small>${unc ? `<br><small style="color:var(--mut)">مو محسوب فيه مفرق ${unc}.</small>` : ''}${r.pvLost ? `<br><small style="color:var(--r)">في ${r.pvLost} رقم مقفول بمفتاح قديم ومو محسوب، فهالرقم ناقص.</small>` : ''}</div>${costBlock(r)}
     <div class="kpis"><div class="kpi"><span>غاز بعنا (كغ)</span><b>${fmt(r.gas_kg_sold)}</b></div>${buy || gp ? `<div class="kpi"><span>غاز اشترينا (كغ)</span><b>${fmt(r.gas_kg_bought)}</b></div>
     ${gapTile(r)}` : ''}${Number(r.old_usd_outstanding) > 0 ? `<div class="kpi o"><span>دولار قديم لسا لنا</span><b>${fmt(r.old_usd_outstanding)} $</b></div>` : ''}</div>`;
 }
@@ -1367,7 +1367,7 @@ function salBlock(r){ return `<div class="sec"><span>الرواتب</span></div>
 // ---------- شراء الغاز ----------
 VIEW.mgr.gas = async () => {
   const to = S.c.gTo || todayStr(), from = S.c.gFrom || monthStart(to);
-  const [rows, srcs] = await Promise.all([q(sb.from('v_gas_purchases').select('*').eq('plant_id', S.plant).gte('purchase_date', from).lte('purchase_date', to).order('purchase_date', {ascending: false})),
+  const [rows, srcs] = await Promise.all([PV.on ? pvVault().then(v => v.p.filter(g => g.purchase_date >= from && g.purchase_date <= to)) : q(sb.from('v_gas_purchases').select('*').eq('plant_id', S.plant).gte('purchase_date', from).lte('purchase_date', to).order('purchase_date', {ascending: false})),
     q(sb.from('gas_sources').select('*').eq('plant_id', S.plant).order('name'))]);
   S.c.gp = {}; rows.forEach(g => S.c.gp[g.id] = g); S.c.gs = srcs; const stk = await gasStock();
   const f = S.c.gF || 'all'; const list = f === 'all' ? rows : rows.filter(g => f === 'owed' ? g.status !== 'paid' : g.status === 'paid');
@@ -1377,9 +1377,9 @@ VIEW.mgr.gas = async () => {
     `<div class="kpis"><div class="kpi"><span>كيلو اشترينا</span><b>${fmt(sum('kg'))}</b></div><div class="kpi"><span>صهاريج</span><b>${fmt(sum('tankers'))}</b></div>
     <div class="kpi g"><span>دفعنا</span><b>${fmt(sum('paid'))}</b></div><div class="kpi r"><span>علينا</span><b>${fmt(sum('owed'))}</b></div></div>
     <div class="chips">${[['all', 'الكل'], ['owed', 'علينا'], ['paid', 'مدفوع']].map(([k, t]) => `<button class="${f === k ? 'on' : ''}" data-a="gF" data-v="${k}">${t}</button>`).join('')}</div>
-    <button class="btn a w" data-a="gNew" style="margin-bottom:12px">➕ شحنة غاز</button>` +
+    ${pvCanEdit() ? '<button class="btn a w" data-a="gNew" style="margin-bottom:12px">➕ شحنة غاز</button>' : ''}` +
     (list.map(g => `<button class="row ${g.status === 'paid' ? 'done' : ''}" data-a="gOpen" data-id="${g.id}"><div class="rb"><b>${esc(g.source_name)}</b><small>${g.purchase_date} · ${g.tankers} صهريج · ${fmt(g.kg)} كغ</small></div>
-      <div class="amt">${fmt(g.amount_due)} ${CURS[g.currency]}<span class="pill ${GS[g.status][1]}" style="display:block;margin-top:2px">${g.status === 'partial' ? 'باقي ' + fmt(g.owed) : GS[g.status][0]}</span></div></button>`).join('') || '<div class="empty">ما في شحنات بهالفترة</div>') + countsBlock(stk);
+      <div class="amt">${g.lost ? '🔒' : fmt(g.amount_due)} ${CURS[g.currency]}<span class="pill ${GS[g.status][1]}" style="display:block;margin-top:2px">${g.status === 'partial' ? 'باقي ' + fmt(g.owed) : GS[g.status][0]}</span></div></button>`).join('') || '<div class="empty">ما في شحنات بهالفترة</div>') + countsBlock(stk);
 };
 A.grng = b => { A.rng(b); S.c.gFrom = S.c.rFrom; S.c.gTo = S.c.rTo; refreshBody(); };
 A.grngGo = () => { S.c.gFrom = val('rf'); S.c.gTo = val('rt'); refreshBody(); };
@@ -1409,41 +1409,42 @@ A.gSave = async b => {
   if (st === 'partial' && (!pp || isNaN(pp) || pp >= amt)) return toast('اكتب المبلغ المدفوع (أقل من الكلي)', 1);
   await busy(b, async () => {
     if (s === 'new') { s = await insName('gas_sources', val('gsn')); }
-    const g = await insOnce('gas_purchases', {plant_id: S.plant, source_id: Number(s), purchase_date: val('gd') || todayStr(), tankers: tk || 0, kg, amount_due: amt, currency: 'SYP', note: val('gn') || null});
-    if (st === 'paid' && amt > 0) await rpc('settle_gas_purchase', {p_purchase: g.id});
-    if (st === 'partial') await insOnce('gas_purchase_payments', {plant_id: S.plant, purchase_id: g.id, amount: pp, paid_on: val('gd') || todayStr()});
+    const g = await insOnce('gas_purchases', await pvRow('gas_purchases', {plant_id: S.plant, source_id: Number(s), purchase_date: val('gd') || todayStr(), tankers: tk || 0, kg, amount_due: amt, currency: 'SYP', note: val('gn') || null}));
+    if (st === 'paid' && amt > 0) await gSettleAll(g.id, amt);
+    if (st === 'partial') await insOnce('gas_purchase_payments', await pvRow('gas_purchase_payments', {plant_id: S.plant, purchase_id: g.id, amount: pp, paid_on: val('gd') || todayStr()}));
     closeSheet(true); toast('انحفظت ✓'); refreshBody(); });
 };
+const gSettleAll = async (id, left) => PV.on ? insOnce('gas_purchase_payments', await pvRow('gas_purchase_payments', {plant_id: S.plant, purchase_id: id, amount: left, note: 'تم تسديد المبلغ بالكامل'})) : rpc('settle_gas_purchase', {p_purchase: id});
 A.gOpen = async b => { const g = S.c.gp[b.dataset.id];
   sheet(head(esc(g.source_name)) + '<div class="spin"></div>');
-  const pays = await q(sb.from('gas_purchase_payments').select('*').eq('purchase_id', g.id).order('paid_on'));
+  const pays = PV.on ? (PV.v || await pvVault()).y.filter(y => y.purchase_id === g.id) : await q(sb.from('gas_purchase_payments').select('*').eq('purchase_id', g.id).order('paid_on'));
   setSheet(head(esc(g.source_name)) + `<div class="card"><div class="kv"><span>التاريخ</span><b>${g.purchase_date}</b></div><div class="kv"><span>صهاريج</span><b>${g.tankers}</b></div>
-    <div class="kv"><span>الكيلو</span><b>${fmt(g.kg)}</b></div><div class="kv"><span>المبلغ</span><b>${fmt(g.amount_due)} ${CURS[g.currency]}</b></div>
+    <div class="kv"><span>الكيلو</span><b>${fmt(g.kg)}</b></div><div class="kv"><span>المبلغ</span><b>${g.lost ? '🔒 مقفول بمفتاح قديم. إذا بتعرفه، احذف الشحنة وسجّلها من جديد' : `${fmt(g.amount_due)} ${CURS[g.currency]}`}</b></div>
     <div class="kv"><span>دفعنا</span><b>${fmt(g.paid)}</b></div><div class="kv"><span>باقي</span><b style="color:var(--r)">${fmt(g.owed)}</b></div>${g.note ? `<div class="kv"><span>ملاحظة</span><b>${esc(g.note)}</b></div>` : ''}</div>
     ${pays.length ? '<div class="sec"><span>الدفعات</span></div>' + pays.map(p => `<div class="kv"><span>${p.paid_on} ${esc(p.note || '')}</span><b>${fmt(p.amount)}</b></div>`).join('') : ''}
-    ${Number(g.owed) > 0 ? `<label class="f" style="margin-top:12px"><span>إضافة دفعة</span><input class="i n" id="gpa" inputmode="decimal" data-dec="1"></label>
+    ${Number(g.owed) > 0 && pvCanEdit() ? `<label class="f" style="margin-top:12px"><span>إضافة دفعة</span><input class="i n" id="gpa" inputmode="decimal" data-dec="1"></label>
     <div class="btns"><button class="btn" data-a="gPay" data-id="${g.id}">إضافة دفعة</button><button class="btn g" data-a="gSettle" data-id="${g.id}">تم تسديد المبلغ بالكامل</button></div>` : ''}
-    <div class="btns"><button class="btn r s" data-a="gDel" data-id="${g.id}">🗑️ حذف الشحنة</button></div>`);
+    ${pvCanEdit() ? `<div class="btns"><button class="btn r s" data-a="gDel" data-id="${g.id}">🗑️ حذف الشحنة</button></div>` : ''}`);
 };
 A.gPay = async b => { const a = nval('gpa'); const g = S.c.gp[b.dataset.id]; if (!a || isNaN(a)) return toast('اكتب المبلغ', 1); if (a > Number(g.owed)) return toast('أكتر من الباقي', 1);
-  await busy(b, async () => { await insOnce('gas_purchase_payments', {plant_id: S.plant, purchase_id: g.id, amount: a}); closeSheet(true); toast('انحفظت ✓'); refreshBody(); }); };
-A.gSettle = async b => { if (!await ask('تأكيد: انسدّ كل المبلغ؟', 'إي')) return; await busy(b, async () => { await rpc('settle_gas_purchase', {p_purchase: Number(b.dataset.id)}); closeSheet(true); toast('تمام ✓'); refreshBody(); }); };
+  await busy(b, async () => { await insOnce('gas_purchase_payments', await pvRow('gas_purchase_payments', {plant_id: S.plant, purchase_id: g.id, amount: a})); closeSheet(true); toast('انحفظت ✓'); refreshBody(); }); };
+A.gSettle = async b => { if (!await ask('تأكيد: انسدّ كل المبلغ؟', 'إي')) return; await busy(b, async () => { await gSettleAll(Number(b.dataset.id), Number(S.c.gp[b.dataset.id].owed)); closeSheet(true); toast('تمام ✓'); refreshBody(); }); };
 A.gDel = async b => { if (!await ask('تحذف هالشحنة مع دفعاتها؟', 'احذف', 1)) return; await busy(b, async () => { await q(sb.from('gas_purchases').delete().eq('id', b.dataset.id)); closeSheet(true); toast('انحذفت'); refreshBody(); }); };
 
 // ---------- الموظفين ----------
 VIEW.mgr.emp = async () => {
-  const [emps, titles] = await Promise.all([q(sb.from('employees').select('*').eq('plant_id', S.plant).order('name')), q(sb.from('job_titles').select('*').eq('plant_id', S.plant).order('name'))]);
+  const [emps, titles] = await Promise.all([PV.on ? pvVault().then(v => v.e) : q(sb.from('employees').select('*').eq('plant_id', S.plant).order('name')), q(sb.from('job_titles').select('*').eq('plant_id', S.plant).order('name'))]);
   S.c.emp = emps; S.c.jt = titles; const tn = id => (titles.find(t => t.id === id) || {}).name || '–';
   const act = emps.filter(e => e.active); const tot = act.reduce((s, e) => s + Number(e.monthly_salary), 0);
   return `<div class="kpis"><div class="kpi"><span>مجموع الرواتب بالشهر</span><b>${fmt(tot)}</b></div><div class="kpi"><span>الموظفين</span><b>${act.length}</b></div></div>
-    <button class="btn a w" data-a="empEdit" style="margin-bottom:12px">➕ موظف</button>` +
-    (emps.map(e => `<button class="row ${e.active ? '' : 'done'}" data-a="empEdit" data-id="${e.id}"><div class="rb"><b>${esc(e.name)}</b><small>${esc(tn(e.title_id))}${e.active ? '' : ' · موقوف'}</small></div><div class="amt">${fmt(e.monthly_salary)}<small>بالشهر</small></div></button>`).join('') || '<div class="empty">لسا ما في موظفين</div>');
+    ${pvCanEdit() ? '<button class="btn a w" data-a="empEdit" style="margin-bottom:12px">➕ موظف</button>' : ''}` +
+    (emps.map(e => `<button class="row ${e.active ? '' : 'done'}" data-a="empEdit" data-id="${e.id}"><div class="rb"><b>${esc(e.name)}</b><small>${esc(tn(e.title_id))}${e.active ? '' : ' · موقوف'}</small></div><div class="amt">${e.lost ? '🔒' : fmt(e.monthly_salary)}<small>${e.lost ? 'اكتبه من جديد' : 'بالشهر'}</small></div></button>`).join('') || '<div class="empty">لسا ما في موظفين</div>');
 };
-A.empEdit = b => { const e = b.dataset.id ? S.c.emp.find(x => String(x.id) === b.dataset.id) : null;
+A.empEdit = b => { if (!pvCanEdit()) return; const e = b.dataset.id ? S.c.emp.find(x => String(x.id) === b.dataset.id) : null;
   sheet(head(e ? esc(e.name) : 'موظف جديد') + `<label class="f"><span>الاسم</span><input class="i" id="mn" value="${esc(e ? e.name : '')}"></label>
     <label class="f"><span>الوظيفة</span><select class="i" id="mt">${S.c.jt.map(t => `<option value="${t.id}" ${e && e.title_id === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}<option value="new">➕ وظيفة جديدة</option></select></label>
     <label class="f" id="mtnB" hidden><span>اسم الوظيفة</span><input class="i" id="mtn"></label>
-    <label class="f"><span>الراتب بالشهر (ل.س)</span><input class="i n" id="ms" inputmode="decimal" value="${e ? fmt(e.monthly_salary) : ''}"></label>
+    <label class="f"><span>الراتب بالشهر (ل.س)</span><input class="i n" id="ms" inputmode="decimal" value="${e && !e.lost ? fmt(e.monthly_salary) : ''}"></label>
     ${e ? `<div class="sw"><span>شغّال</span><input type="checkbox" id="ma" ${e.active ? 'checked' : ''}></div>` : ''}
     <button class="btn a w" style="margin-top:10px" data-a="empSave" data-id="${e ? e.id : ''}">حفظ</button>`);
   $('#mt').addEventListener('change', ev => { $('#mtnB').hidden = ev.target.value !== 'new'; }); };
@@ -1452,14 +1453,14 @@ A.empSave = async b => { let t = val('mt'); const s = nval('ms'); if (!val('mn')
   await busy(b, async () => {
     if (t === 'new') t = (await q(sb.from('job_titles').insert({plant_id: S.plant, name: val('mtn')}).select('id').single())).id;
     const row = {name: val('mn'), title_id: Number(t), monthly_salary: s}; if ($('#ma')) row.active = $('#ma').checked;
-    if (b.dataset.id) await q(sb.from('employees').update(row).eq('id', b.dataset.id)); else await q(sb.from('employees').insert({...row, plant_id: S.plant}));
+    const sr = await pvRow('employees', row); if (b.dataset.id) await q(sb.from('employees').update(sr).eq('id', b.dataset.id)); else await q(sb.from('employees').insert({...sr, plant_id: S.plant}));
     closeSheet(true); toast('انحفظ ✓'); refreshBody(); }); };
 
 // ---------- الإعدادات ----------
 const SETS = [['accountant_can_export_pdf', 'المحاسب بيقدر يطلّع PDF'], ['accountant_sets_new_trader_price', 'المحاسب بيحدد سعر التاجر الجديد'], ['accountant_can_change_prices', 'المحاسب بيقدر يغيّر سعر تاجر قديم'], ['qabban_can_record_cash', 'القبّان بيقدر يستلم دفعات نقدي من التجار']];
 VIEW.mgr.set = async () => {
   const [st, mems, log, devIds] = await Promise.all([q(sb.from('plant_settings').select('*').eq('plant_id', S.plant)), q(sb.from('plant_members').select('*').eq('plant_id', S.plant)),
-    q(sb.from('edit_log').select('*').eq('plant_id', S.plant).order('at', {ascending: false}).limit(200)).then(async l => { await traders(); return l.filter(realEdit).slice(0, 30); }),
+    q(sb.from('edit_log').select('*').eq('plant_id', S.plant).order('at', {ascending: false}).limit(200)).then(async l => { await traders(); l = await Promise.all(l.map(pvLog)); return l.filter(realEdit).slice(0, 30); }),
     sb.rpc('plant_developer_ids', {p_plant: S.plant}).then(r => (r.data || []).map(x => typeof x === 'string' ? x : Object.values(x)[0]), () => [])]);
   const devs = new Set(devIds);
   const s = st[0] || {}; const RN = {qabban: 'القبّان', accountant: 'المحاسب', manager: 'المدير', ai_agent: 'البوت', platform_admin: 'رشيد'};
@@ -1469,11 +1470,15 @@ VIEW.mgr.set = async () => {
     <div class="sw"><span>كم جرة فرق مسموح قبل التنبيه ⚠️</span><input class="i n" style="width:90px" id="mtol" data-dec="1" value="${fmt(s.mismatch_tolerance_cylinders)}"></div>
     <p style="color:var(--mut);font-size:13px;margin:2px 4px 10px">البرنامج بيقسم الصافي على كيلو الجرة وبيقارنه مع عدد الجرات المليانة اللي انكتب. إذا الفرق أكتر من هالرقم بيطلع ⚠️ على الحمل.</p>
     <button class="btn a w" style="margin-top:10px" data-a="setSave">حفظ</button></div>
+    ${pvCard()}
     <div class="sec"><span>الحسابات</span></div><div class="card">${mems.map(m => `<div class="kv"><span>${esc(m.display_name || '')}</span><b>${devs.has(m.user_id) ? 'مطوّر السيستم' : (RN[m.role] || m.role)}${m.active ? '' : ' (موقوف)'}</b></div>`).join('')}
     <small style="color:var(--mut)">لإضافة حساب أو تغيير كلمة سر، احكي مع رشيد.</small></div>
     <div class="sec"><span>سجل التعديلات (آخر 30)</span></div>` +
     (log.map(l => `<div class="row"><div class="rb"><b>${l.action === 'REOPEN' ? 'فتح يوم مسكّر' : l.action === 'RESEND' ? 'إعادة إرسال المطابقات ليوم' : (l.action === 'DELETE' ? 'حذف' : 'تعديل') + ' ' + (TN[l.table_name] || l.table_name)} ${l.table_name === 'gas_starts' ? '' : (l.table_name === 'day_closes' ? '' : '#') + esc(l.row_id)}</b><small>${new Date(l.at).toLocaleString('en-GB', {timeZone: 'Asia/Damascus'})} · ${RN[l.actor_role] || l.actor_role || 'السيستم'}</small>
       <small>${esc(l.table_name === 'day_closes' ? ((l.after && l.after.note) || '') : diffTxt(l.before, l.after))}</small></div></div>`).join('') || '<div class="empty">ما في تعديلات</div>');
+  return h + await pvPlants();
+};
+const pvPlants = async () => { let h = '';
   if (S.admin) {
     const plants = await q(sb.from('plants').select('*').order('created_at'));
     h += `<div class="sec"><span>المعامل (لرشيد بس)</span></div>` + plants.map(p => `<div class="card"><div class="sw" style="border:0"><span><b>${esc(p.name)}</b> <small>(${esc(p.code)})</small><br><small>${p.subscription_active ? 'الاشتراك شغّال' : 'الاشتراك منتهي'}</small></span>
@@ -1498,6 +1503,196 @@ A.setSave = async b => { const u = {}; document.querySelectorAll('[data-set]').f
   await busy(b, async () => { await q(sb.from('plant_settings').update(u).eq('plant_id', S.plant)); toast('انحفظ ✓'); refreshBody(); }); };
 A.subT = async b => { const on = b.dataset.v === '1'; if (!await ask(on ? 'تشغيل اشتراك هالمعمل؟' : 'توقيف اشتراك هالمعمل؟ ما حدا بيقدر يسجّل شي جديد، والبيانات بتضل.', on ? 'شغّل' : 'وقّف', !on)) return;
   await busy(b, async () => { await rpc('set_plant_subscription', {p_plant: b.dataset.id, p_active: on, p_note: null}); toast('تمام ✓'); refreshBody(); }); };
+
+const PV = {on: false, owner: false, info: null, key: null, kid: null, master: null, given: null, want: false, skip: false, shared: null, mem: {}};
+const pvU = s => new TextEncoder().encode(s), pvT = b => new TextDecoder().decode(b);
+const pvB = u => { let s = ''; const a = new Uint8Array(u); for (let i = 0; i < a.length; i++) s += String.fromCharCode(a[i]); return btoa(s); };
+const pvD = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const pvRnd = n => crypto.getRandomValues(new Uint8Array(n));
+const pvOK = () => !!(window.crypto && crypto.subtle);
+const PV_ITER = 600000;
+async function pvHkdf(raw, salt, info, n){ const k = await crypto.subtle.importKey('raw', raw, 'HKDF', false, ['deriveBits']);
+return new Uint8Array(await crypto.subtle.deriveBits({name: 'HKDF', hash: 'SHA-256', salt, info: pvU('gas-plant|' + info)}, k, n * 8)); }
+async function pvMaster(email, pw){ const k = await crypto.subtle.importKey('raw', pvU(normDigits(pw).normalize('NFKC')), 'PBKDF2', false, ['deriveBits']);
+return new Uint8Array(await crypto.subtle.deriveBits({name: 'PBKDF2', hash: 'SHA-256', salt: await crypto.subtle.digest('SHA-256', pvU('gas-plant-v1|' + email)), iterations: PV_ITER}, k, 256)); }
+const pvAuth = async m => 'Gp1!' + pvB(await pvHkdf(m, new Uint8Array(32), 'login', 32)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+const pvAes = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+const pvKid = async dek => [...await pvHkdf(dek, new Uint8Array(32), 'id', 8)].map(x => x.toString(16).padStart(2, '0')).join('');
+async function pvWrap(dek, secret, kind){ const salt = pvRnd(16), iv = pvRnd(12);
+const ct = await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: pvU(`${kind}|${S.plant}`)}, await pvAes(await pvHkdf(secret, salt, kind, 32)), dek);
+return {v: '1:' + await pvKid(dek), salt: pvB(salt), iv: pvB(iv), ct: pvB(ct)}; }
+async function pvUnwrap(w, secret, kind){ if (!w) return null;
+try { return new Uint8Array(await crypto.subtle.decrypt({name: 'AES-GCM', iv: pvD(w.iv), additionalData: pvU(`${kind}|${S.plant}`)}, await pvAes(await pvHkdf(secret, pvD(w.salt), kind, 32)), pvD(w.ct))); } catch (_) { return null; } }
+const PV_ABC = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+const pvCode = () => { const r = pvRnd(24); let s = ''; for (let i = 0; i < 24; i++) s += (i && i % 4 === 0 ? '-' : '') + PV_ABC[r[i] & 31]; return s; };
+const pvCodeKey = s => pvU(normDigits(s).toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, ''));
+const pvIdb = (mode, f) => new Promise((res, rej) => { if (!window.indexedDB) return rej(new Error('no idb')); const o = indexedDB.open('gas-plant-vault', 1);
+o.onupgradeneeded = () => o.result.createObjectStore('k'); o.onerror = () => rej(o.error);
+o.onsuccess = () => { const t = o.result.transaction('k', mode), r = f(t.objectStore('k')); t.oncomplete = () => { o.result.close(); res(r && r.result); }; t.onerror = () => rej(t.error); }; });
+const pvSlot = () => `${S.user.id}|${S.plant}`;
+async function pvKeep(dek){ PV.key = dek; PV.kid = await pvKid(dek); PV.mem = {}; PV.skip = false; try { await pvIdb('readwrite', s => s.put(dek, pvSlot())); } catch (_) {} }
+async function pvForget(){ Object.assign(PV, {key: null, kid: null, master: null, given: null, mem: {}, shared: null, want: false, skip: false}); try { await pvIdb('readwrite', s => s.clear()); } catch (_) {} }
+async function pvSealV(t, v, dek){ let s = JSON.stringify(v), b = pvU(s); const n = Math.ceil((b.length + 1) / 256) * 256, p = new Uint8Array(n).fill(32); p.set(b);
+const iv = pvRnd(12), ct = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv, additionalData: pvU(`${t}|${S.plant}`)}, await pvAes(dek || PV.key), p));
+const o = new Uint8Array(12 + ct.length); o.set(iv); o.set(ct, 12); return 'v1.' + pvB(o); }
+async function pvOpenV(t, enc, dek){ if (!enc) return null; const c = t + enc; if (!dek && c in PV.mem) return PV.mem[c];
+let r = null; try { const b = pvD(enc.slice(3)); r = JSON.parse(pvT(await crypto.subtle.decrypt({name: 'AES-GCM', iv: b.subarray(0, 12), additionalData: pvU(`${t}|${S.plant}`)}, await pvAes(dek || PV.key), b.subarray(12)))); } catch (_) {}
+if (!dek) PV.mem[c] = r; return r; }
+const PV_COL = {gas_purchases: ['p', ['amount_due', 'note']], gas_purchase_payments: ['y', ['amount', 'note']], employees: ['e', ['monthly_salary']]};
+async function pvRow(table, row){ if (!PV.on) return row; if (!PV.owner) throw new Error('هالشي لمدير المعمل بس'); if (!PV.key) throw new Error('افتح أرقامك أول، من صفحة المدير');
+const [t, cols] = PV_COL[table], v = cols.map(c => row[c] ?? null), id = 'seal|' + table + JSON.stringify(row); const enc = MADE[id] || (MADE[id] = await pvSealV(t, v));
+const o = {...row, enc}; cols.forEach(c => { o[c] = c === 'note' ? null : 0; }); return o; }
+async function pvVault(){ const v = await rpc('mgr_vault', {p_plant: S.plant}); const sh = v.share || {p: {}, y: {}, e: {}};
+const val = async (t, r) => v.owner ? pvOpenV(t, r.enc) : sh[t][r.id] || null;
+const n = x => x == null ? 0 : Number(x);
+await Promise.all([...v.p.map(async g => { const x = await val('p', g); g.lost = !x; g.amount_due = n(x && x[0]); g.note = x ? x[1] : null; }),
+...v.y.map(async y => { const x = await val('y', y); y.lost = !x; y.amount = n(x && x[0]); y.note = x ? x[1] : null; }),
+...v.e.map(async e => { const x = await val('e', e); e.lost = !x; e.monthly_salary = n(x && x[0]); })]);
+const paid = {}; v.y.forEach(y => paid[y.purchase_id] = (paid[y.purchase_id] || 0) + y.amount);
+v.p.forEach(g => { g.paid = paid[g.id] || 0; g.owed = g.amount_due - g.paid; g.status = g.paid >= g.amount_due ? 'paid' : g.paid > 0 ? 'partial' : 'unpaid'; });
+if (v.owner && PV.info && PV.info.open_until) { const s = JSON.stringify(pvShare(v)); if (s !== PV.shared) { await rpc('privacy_share', {p_plant: S.plant, p_share: JSON.parse(s)}); PV.shared = s; } }
+PV.v = v; return v; }
+function pvShare(v){ const o = {p: {}, y: {}, e: {}}; v.p.forEach(g => { if (!g.lost) o.p[g.id] = [g.amount_due, g.note]; }); v.y.forEach(y => { if (!y.lost) o.y[y.id] = [y.amount, y.note]; }); v.e.forEach(e => { if (!e.lost) o.e[e.id] = [e.monthly_salary]; }); return o; }
+const pvR = x => Math.sign(x) * Math.round(Math.abs(x) + 1e-9);
+function pvGasCost(v, from, to){ const g = v.gas, r = {cost: 0, cost_kg: 0, lost_kg: 0, lost_cost: 0, short_kg: 0, no_price: false, unpriced: 0};
+if (!g || to < g.start) return r; let k = Number(g.kg), open = 0;
+const ok = x => x.currency === 'SYP' && x.amount_due > 0, first = v.p.filter(x => ok(x) && x.purchase_date >= g.start).reduce((m, x) => !m || x.purchase_date < m ? x.purchase_date : m, null);
+const fs = v.p.filter(x => ok(x) && x.purchase_date === first); let px = first ? fs.reduce((s, x) => s + x.amount_due, 0) / fs.reduce((s, x) => s + Number(x.kg), 0) : null; r.no_price = px === null;
+const D = {}, at = d => D[d] || (D[d] = {b: 0, due: 0, pkg: 0, np: 0, o: 0});
+v.p.forEach(x => { if (x.purchase_date < g.start || x.purchase_date > to) return; const d = at(x.purchase_date); d.b += Number(x.kg); if (ok(x)) { d.due += x.amount_due; d.pkg += Number(x.kg); } else d.np++; });
+Object.entries(g.out).forEach(([d, o]) => { if (d <= to) at(d).o = Number(o); }); Object.entries(g.counted).forEach(([d, c]) => { if (d <= to) at(d).c = Number(c); });
+for (const day of Object.keys(D).sort()) { const d = D[day], inp = day >= from;
+if (d.b > 0 && px === null) { if (inp) r.unpriced += d.np; k += d.b; }
+else if (d.b > 0) { const pp = d.pkg > 0 ? d.due / d.pkg : px; if (inp) r.unpriced += d.np;
+if (k < 0) { if (inp) r.cost += -k * (pp - px); px = pp; } else px = (k * px + d.b * pp) / (k + d.b); k += d.b; }
+if (d.o) { if (inp) { r.cost += d.o * (px || 0); r.cost_kg += d.o; } k -= d.o; }
+if (d.c !== undefined) { let x = Math.round((d.c - k) * 1e6) / 1e6; const p = px || 0;
+if (x < 0) { open -= x; if (inp) { r.lost_kg -= x; r.lost_cost -= x * p; } } else if (x > 0 && open > 0) { x = Math.min(x, open); open -= x; if (inp) { r.lost_kg -= x; r.lost_cost -= x * p; } } k = d.c; } }
+r.cost = pvR(r.cost); r.lost_cost = pvR(r.lost_cost); r.short_kg = Math.max(Math.round(-k * 1e6) / 1e6, 0); ['cost_kg', 'lost_kg'].forEach(x => r[x] = Math.round(r[x] * 1e6) / 1e6); return r; }
+async function pvReport(r, from, to){ if (!r.private) return r; const v = await pvVault(), inR = v.p.filter(g => g.purchase_date >= from && g.purchase_date <= to), sum = (a, k) => a.reduce((s, x) => s + Number(x[k]), 0);
+const due = sum(inR, 'amount_due'), paid = sum(inR, 'paid'); Object.assign(r.purchases, {due, paid, owed: due - paid});
+const days = Math.round((Date.parse(to) - Date.parse(from)) / 864e5) + 1; r.salaries = pvR(sum(v.e.filter(e => e.active), 'monthly_salary') * (days >= 365 ? 12 : days / 30.42));
+let gas = due; const c = pvGasCost(v, from, to); if (v.gas && to >= v.gas.start) gas = due - sum(inR.filter(g => g.purchase_date >= v.gas.start), 'amount_due') + c.cost + c.lost_cost;
+r.net_profit = Math.round((Number(r.open_part) - gas - r.salaries) * 100) / 100; r.pvCost = c; r.pvLost = [...inR, ...v.e.filter(e => e.active)].filter(x => x.lost).length; return r; }
+const pvStock = (k, c) => { if (k && k.period && c) Object.assign(k.period, c); return k; };
+async function pvLog(l){ const C = PV_COL[l.table_name]; if (!C) return l; const put = async j => { if (!j || !j.enc) return j; const x = PV.owner && PV.key ? await pvOpenV(C[0], j.enc) : null, o = {...j}; delete o.enc; C[1].forEach((c, i) => { if (x) o[c] = x[i]; else delete o[c]; }); return o; };
+let b = await put(l.before), a = await put(l.after); if (l.enc && PV.owner && PV.key) { const x = await pvOpenV('l', l.enc); if (x) { b = b && {...b, ...x.b}; a = a && {...a, ...x.a}; } } return {...l, before: b, after: a}; }
+const pvMissing = e => e && (e.code === 'PGRST202' || /could not find the function/i.test(e.message || ''));
+async function pvSignIn(u, pw){ const email = toEmail(u), temp = PV.temp === email; PV.master = null; PV.given = null; let own = false;
+try { own = await rpc('login_own', {p_email: email}); } catch (e) { if (!pvMissing(e)) throw e; }
+if (own && !temp) { if (!pvOK()) throw new Error('هالمتصفح قديم. حدّثه أو افتح البرنامج من كروم.');
+const m = await pvMaster(email, pw), {error} = await sb.auth.signInWithPassword({email, password: await pvAuth(m)}); if (error) { if (/invalid login credentials/i.test(error.message || '')) pvTempBtn(email); throw error; } PV.master = m; return; }
+await q(sb.auth.signInWithPassword({email, password: pw})); PV.given = pw; PV.temp = null; }
+function pvTempBtn(email){ if ($('#pvtmp') || !$('#lf')) return; $('#lf').insertAdjacentHTML('beforeend', `<button type="button" class="btn l w" id="pvtmp" data-a="pvTemp" data-e="${esc(email)}" style="margin-top:8px">نسيتها، ومعي كلمة سر مؤقتة من رشيد</button>`); }
+A.pvTemp = b => { PV.temp = b.dataset.e; b.remove(); $('#lp').value = ''; $('#lp').focus(); toast('اكتب كلمة السر المؤقتة'); };
+async function pvLoad(){ if (S.role !== 'manager' && S.role !== 'ai_agent') return PV.info = null; try { return PV.info = await rpc('privacy_info', {p_plant: S.plant}); } catch (e) { if (pvMissing(e)) return PV.info = null; throw e; } }
+async function pvBoot(){ let i = await pvLoad(); PV.on = !!i && i.state !== 'off'; PV.owner = !!i && i.owner;
+if (!PV.on || !PV.owner) { if (!PV.want) PV.master = PV.given = null; PV.key = null; return true; }
+if (!pvOK()) { vLogin('هالمتصفح قديم وما بيقدر يقفل أرقامك. حدّثه أو افتح البرنامج من كروم.'); return false; }
+if (i.must_change && PV.master) { try { await rpc('password_done'); i = await pvLoad(); } catch (_) {} }
+const kid = ((i.code_wrap || {}).v || '').slice(2);
+if (!PV.key) { try { const k = await pvIdb('readonly', s => s.get(pvSlot())); if (k) { PV.key = k; PV.kid = await pvKid(k); } } catch (_) {} }
+if (kid && PV.key && PV.kid !== kid) { PV.key = PV.kid = null; PV.mem = {}; }
+if (i.must_change) { vNewPw(); return false; }
+if (i.state === 'wait') { vCode('enable'); return false; }
+if (!PV.key && PV.master) { const d = await pvUnwrap(i.wrap, PV.master, 'pw'); if (d) await pvKeep(d); }
+if (!PV.key && !PV.skip) { vUnlock(!!PV.master); return false; }
+PV.master = PV.given = null; return true; }
+const PV_RED = 'احفظ كلمة السر ورمز الاسترجاع بمكان آمن، ولا تعطيهم لحدا. بس من خلالهم بتقدر تفوت على بيانات المعمل وصفحة المدير.<br>إذا ضاعت هي ورمز الاسترجاع سوا، بتخسر بيانات الأرباح كلها، وما حدا بيقدر يرجّعها، ولا نحن.';
+const pvRed = t => `<div class="card alert" style="border:2px solid var(--r);font-weight:700;line-height:1.7">⚠️ ${t}</div>`;
+const pvPage = h => { closeSheet(true); $('#root').innerHTML = `<div class="login" id="pv">${h}</div>`; };
+const pvPw = (id, l, ac) => `<label class="f"><span>${l}</span><input class="i" id="${id}" type="password" autocomplete="${ac}" dir="ltr" required></label>`;
+const pvEye = ids => `<label class="sw" style="border:0"><span>بيّن كلمة السر</span><input type="checkbox" data-eye="${ids}"></label>`;
+document.addEventListener('change', e => { const x = e.target.dataset && e.target.dataset.eye; if (x) x.split(',').forEach(i => { const el = document.getElementById(i); if (el) el.type = e.target.checked ? 'text' : 'password'; }); });
+function pvBad(p, p2){ const u = (S.user.email || '').split('@')[0].toLowerCase(), s = normDigits(p).toLowerCase();
+if (s.length < 10) return 'كلمة السر قصيرة. لازم 10 خانات أو أكتر'; if (!/\d/.test(s) || !/[^\d\s\W_]|[؀-ۿ]/.test(s.replace(/[٠-٩۰-۹]/g, ''))) return 'لازم يكون فيها حروف وأرقام سوا';
+if (new Set(s).size < 5) return 'كلمة السر سهلة كتير، اختار غيرها'; if (u && s.replace(/[\d\W_]/g, '') === u) return 'لا تحط اسم المستخدم كلمة سر'; if (PV.given && normDigits(PV.given).toLowerCase() === s) return 'هي كلمة السر يلي عطيناك ياها. اختار وحدة غيرها'; if (p !== p2) return 'الكلمتين مو متل بعض'; return ''; }
+const pvBack = () => PV.want ? '<button type="button" class="btn l w" data-a="pvCancel" style="margin-top:8px">رجوع</button>' : '<button type="button" class="btn l w" data-a="logout" style="margin-top:8px">اطلع من الحساب</button>';
+A.pvCancel = () => { PV.want = false; PV.master = PV.given = PV.tmp = null; choosePlant(S.plant); };
+const pvStep = n => PV.want || !PV.info || PV.info.state !== 'wait' ? '' : n === 1
+? `<div class="card" id="pvwhy" style="line-height:1.7;text-align:start"><b>شو هالصفحة؟</b><br>صار لأرقامك قفل. أسعار شراء الغاز والرواتب والأرباح ما بيشوفها غيرك، ولا حتى رشيد، إلا إذا إنت سمحت.<br><br><b>خطوتين، ومرة وحدة بس:</b><br>1. هلق: كلمة سر جديدة بدل القديمة.<br>2. بعدها: رمز بتخبّيه لوقت الحاجة.<br><br>الفواتير والأرصدة وشغل المعمل بيضلوا متل ما هنن. إذا انقطع النت أو سكّرت بالنص، افتح البرنامج وكمّل من نفس المحل.</div>`
+: '<p id="pvwhy"><b>الخطوة 2 من 2، وبعدها بيفتح البرنامج.</b></p>';
+function vNewPw(){
+pvPage(`<h1>حط كلمة سر خاصة فيك</h1><p>${PV.want ? 'قبل ما نقفل الأرقام، حط كلمة سر ما بيعرفها غيرك.' : 'دخلت بكلمة السر يلي عطيناك ياها. حط وحدة ما بيعرفها غيرك، وبعدها بتكمّل.'}</p>${pvStep(1)}${pvRed(PV_RED)}
+<form id="pvf">${pvPw('pv1', 'كلمة السر الجديدة (10 خانات أو أكتر، حروف وأرقام)', 'new-password')}${pvPw('pv2', 'اكتبها مرة تانية', 'new-password')}${pvEye('pv1,pv2')}<button class="btn w" id="pvb">احفظ كلمة السر</button>${pvBack()}</form>`);
+$('#pvf').onsubmit = e => { e.preventDefault(); const p = $('#pv1').value, bad = pvBad(p, $('#pv2').value); if (bad) return toast(bad, 1);
+busy($('#pvb'), async () => { await pvChange(p); if (PV.want) vCode('enable'); else await pvGo(); }); }; }
+async function pvChange(p){ const m = await pvMaster(S.user.email, p), next = PV.on && PV.key ? await pvWrap(PV.key, m, 'pw') : null;
+await rpc('password_begin', {p_plant: S.plant, p_wrap: next}); const {error} = await sb.auth.updateUser({password: await pvAuth(m)});
+if (error) throw /different from the old|same_password/i.test(error.message + (error.code || '')) ? new Error('هي نفس كلمة السر القديمة. اختار وحدة جديدة') : /reauth|recent/i.test(error.message) ? new Error('اطلع من الحساب وادخل من جديد، وبعدها غيّر كلمة السر') : error;
+await again(() => rpc('password_done').catch(async e => { if (isNet(e)) throw e; const i = await pvLoad(); if (!i || !i.own_password) throw e; })); PV.master = m; PV.given = null; }
+const pvGo = async () => { if (await pvBoot()) render(); };
+function vAskPw(why, next){ pvPage(`<h1>اكتب كلمة سرك</h1><p>${why}</p><form id="pvf">${pvPw('pv0', 'كلمة السر', 'current-password')}${pvEye('pv0')}<button class="btn w" id="pvb">كمّل</button>${pvBack()}</form>`);
+$('#pvf').onsubmit = e => { e.preventDefault(); busy($('#pvb'), async () => { const m = await pvMaster(S.user.email, $('#pv0').value); await q(sb.auth.signInWithPassword({email: S.user.email, password: await pvAuth(m)})); PV.master = m; await next(); }); }; }
+function vCode(mode){ if (!PV.master && mode !== 'new') return vAskPw('حتى نكمّل تجهيز القفل.', () => vCode(mode));
+const code = pvCode(); let dek = mode === 'new' ? PV.key : pvRnd(32);
+pvPage(`<h1>رمز الاسترجاع تبعك</h1>${mode === 'enable' ? pvStep(2) : ''}<p>إذا نسيت كلمة السر، هالرمز بيرجّعلك أرقامك. طلع عشوائي على جهازك، وما حدا بيعرفه غيرك. <b>بيبيّن هالمرة بس.</b></p>
+<div class="card" style="text-align:center"><button type="button" id="pvc" class="n" style="all:unset;cursor:pointer;display:block;direction:ltr;font:700 22px/1.8 ui-monospace,Consolas,monospace;user-select:all" aria-label="انسخ الرمز">${code.slice(0, 14)}<br>${code.slice(15)}</button>
+<button type="button" class="btn a" id="pvcp" style="margin-top:8px">📋 انسخ</button></div>
+${pvRed('خبّي هالرمز بمكان آمن، مو بس على هالموبايل. لا تبعته لحدا، ولا لإلنا. إذا ضاع هو وكلمة السر سوا، بيانات الأرباح ما بترجع.')}
+<form id="pvf"><label class="f"><span>اكتب آخر 4 خانات من الرمز، حتى نتأكد إنك حفظته</span><input class="i" id="pv4" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label><button class="btn w" id="pvb">حفظته، كمّل</button>${mode === 'enable' ? pvBack() : '<button type="button" class="btn l w" data-a="pvCancel" style="margin-top:8px">رجوع</button>'}</form>`);
+const copy = async () => { let ok = false; try { await navigator.clipboard.writeText(code); ok = true; } catch (_) { try { const t = document.createElement('textarea'); t.value = code; document.body.appendChild(t); t.select(); ok = document.execCommand('copy'); t.remove(); } catch (_) {} } toast(ok ? 'انتسخ الرمز ✓' : 'ما انتسخ، اكتبه على ورقة', !ok); };
+$('#pvc').onclick = copy; $('#pvcp').onclick = copy;
+$('#pvf').onsubmit = e => { e.preventDefault(); if (pvT(pvCodeKey($('#pv4').value)) !== code.slice(-4)) return toast('مو متل آخر 4 خانات بالرمز', 1);
+busy($('#pvb'), async () => { const cw = await pvWrap(dek, pvCodeKey(code), 'code'); if (!await pvUnwrap(cw, pvCodeKey(code), 'code')) throw new Error('ما زبط القفل، جرّب كمان مرة');
+if (mode === 'new') { await rpc('privacy_set_code', {p_plant: S.plant, p_code_wrap: cw}); toast('صار عندك رمز جديد ✓ القديم ما عاد يفتح'); }
+else { const w = await pvWrap(dek, PV.master, 'pw'), back = await pvUnwrap(w, PV.master, 'pw'); if (!back || pvB(back) !== pvB(dek)) throw new Error('ما زبط القفل، جرّب كمان مرة');
+if (mode === 'restart') { await rpc('privacy_restart', {p_plant: S.plant, p_wrap: w, p_code_wrap: cw}); toast('بلّشت بمفتاح جديد ✓'); }
+else { const R = await rpc('privacy_rows', {p_plant: S.plant}), rows = await pvLockAll(R, dek);
+try { await rpc('privacy_enable', {p_plant: S.plant, p_fp: R.fp, p_wrap: w, p_code_wrap: cw, p_rows: rows}); }
+catch (e) { const i = await pvLoad().catch(() => null), d = i && i.state === 'on' && await pvUnwrap(i.wrap, PV.master, 'pw'); if (!d || pvB(d) !== pvB(dek)) throw e; }
+toast('أرقامك مقفولة ✓'); }
+await pvKeep(dek); }
+PV.want = false; await pvGo(); }); }; }
+async function pvLockAll(R, dek){ const o = {p: [], y: [], e: [], l: []};
+const one = async (t, id, v) => { const enc = await pvSealV(t, v, dek), b = await pvOpenV(t, enc, dek); if (JSON.stringify(b) !== JSON.stringify(v)) throw new Error('ما زبط القفل، وما تغيّر شي'); o[t].push({id, enc}); };
+for (const g of R.p) await one('p', g.id, [g.due, g.note]); for (const y of R.y) await one('y', y.id, [y.amount, y.note]); for (const e of R.e) await one('e', e.id, [e.salary]);
+const pick = j => { const x = {}; ['amount_due', 'amount', 'monthly_salary', 'note'].forEach(k => { if (j && k in j) x[k] = j[k]; }); return x; };
+for (const l of R.l) await one('l', l.id, {b: pick(l.before), a: pick(l.after)}); return o; }
+async function pvUnlockAll(R){ const o = {p: [], y: [], e: [], l: []}; const need = async (t, r) => { const v = await pvOpenV(t, r.enc); if (!v) throw new Error('في أرقام مقفولة بمفتاح قديم، فما بقدر فك القفل'); return v; };
+for (const g of R.p) { const v = await need('p', g); o.p.push({id: g.id, due: v[0], note: v[1]}); } for (const y of R.y) { const v = await need('y', y); o.y.push({id: y.id, amount: v[0], note: v[1]}); } for (const e of R.e) { const v = await need('e', e); o.e.push({id: e.id, salary: v[0]}); }
+for (const l of R.l) { if (l.enc) { const v = await need('l', l); o.l.push({id: l.id, b: v.b, a: v.a}); continue; } const s = async j => { if (!j || !j.enc) return {}; const k = 'amount_due' in j ? 'p' : 'amount' in j ? 'y' : 'e', v = await need(k, j); return k === 'p' ? {amount_due: v[0], note: v[1]} : k === 'y' ? {amount: v[0], note: v[1]} : {monthly_salary: v[0]}; }; o.l.push({id: l.id, b: await s(l.before), a: await s(l.after)}); } return o; }
+function vUnlock(byCode){ const i = PV.info;
+pvPage(`<h1>افتح أرقامك</h1><p>${byCode ? 'كلمة السر تغيّرت، فالأرقام بتنفتح برمز الاسترجاع.' : 'أرقام الربح مقفولة على هالجهاز.'}</p>
+<form id="pvf">${byCode ? `<label class="f"><span>رمز الاسترجاع</span><input class="i" id="pvk" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>${PV.master ? '' : pvPw('pv0', 'كلمة السر الحالية', 'current-password')}` : pvPw('pv0', PV.master ? 'كلمة السر القديمة' : 'كلمة السر', 'current-password') + pvEye('pv0')}<button class="btn w" id="pvb">افتح</button></form>
+<button class="btn l w" data-a="${byCode ? 'pvByPw' : 'pvByCode'}" style="margin-top:8px">${byCode ? (PV.master ? 'معي كلمة السر القديمة' : 'معي كلمة السر') : 'معي رمز الاسترجاع'}</button>${byCode ? '<button class="btn l w" data-a="pvLost" style="margin-top:8px">ضاعوا التنين</button>' : ''}
+<button class="btn l w" data-a="pvSkip" style="margin-top:8px">كمّل بلا أرقام الربح هلق</button>`);
+$('#pvf').onsubmit = e => { e.preventDefault(); busy($('#pvb'), async () => { let d;
+if (!byCode) { const m = await pvMaster(S.user.email, $('#pv0').value); d = await pvUnwrap(i.wrap, m, 'pw') || await pvUnwrap(i.next_wrap, m, 'pw'); if (!d) throw new Error('كلمة السر غلط'); if (PV.master) await rpc('privacy_set_wrap', {p_plant: S.plant, p_wrap: await pvWrap(d, PV.master, 'pw')}); }
+else { d = await pvUnwrap(i.code_wrap, pvCodeKey($('#pvk').value), 'code'); if (!d) throw new Error('الرمز غلط. تأكد من كل الخانات');
+if (!PV.master) { const m = await pvMaster(S.user.email, $('#pv0').value); await q(sb.auth.signInWithPassword({email: S.user.email, password: await pvAuth(m)})); PV.master = m; }
+await rpc('privacy_set_wrap', {p_plant: S.plant, p_wrap: await pvWrap(d, PV.master, 'pw')}); }
+await pvKeep(d); toast('انفتحت أرقامك ✓'); await pvGo(); }); }; }
+A.pvByCode = () => vUnlock(true); A.pvByPw = () => vUnlock(false); A.pvUnlock = () => { PV.skip = false; vUnlock(false); };
+A.pvSkip = async () => { PV.skip = true; await pvGo(); };
+A.pvLost = async () => { if (!await ask('إذا ضاعت كلمة السر والرمز سوا، أسعار شراء الغاز والرواتب القديمة ما بترجع.<br><span style="font-size:15px;font-weight:400">الفواتير والأرصدة ما بيصير عليها شي. بتبلّش بمفتاح جديد، وبتكتب الرواتب والشحنات من جديد إذا بتعرفها.</span>', 'ابدا من جديد', 1)) return; vCode('restart'); };
+const pvWhen = t => new Date(t).toLocaleString('en-GB', {timeZone: 'Asia/Damascus', day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit'});
+const pvOpenNow = () => !!(PV.info && PV.info.open_until && Date.parse(PV.info.open_until) > Date.now());
+const pvCanEdit = () => !PV.on || PV.owner;
+const pvLocked = () => `<div class="card" id="pvL" style="text-align:center"><div style="font-size:34px">🔒</div><b>أرقام المدير مقفولة</b><p style="color:var(--mut)">الأرباح وشراء الغاز والرواتب بيشوفهم مدير المعمل بس. إذا بده تشوفهم، بيفتحلك إذن ليوم من إعداداته.</p></div>`;
+const PV_LOG = {on: 'انقفلت الأرقام', off: 'انفك القفل', open: 'انفتح الإذن ليوم', close: 'تسكّر الإذن', expired: 'خلص اليوم وتسكّر الإذن لحاله', read: 'فات وشاف الأرقام', password: 'تغيّرت كلمة السر', code_used: 'انفتحت الأرقام على جهاز من جديد', new_code: 'طلع رمز استرجاع جديد', restart: 'بلّش بمفتاح جديد'};
+function pvCard(){ const i = PV.info; if (!i || !i.owner) return ''; const sec = '<div class="sec"><span>خصوصية أرقامك</span></div>';
+if (i.state === 'off') return sec + `<div class="card" id="pvS"><b>قفل أرقام الربح</b><p style="color:var(--mut);margin:4px 0 10px">أسعار شراء الغاز والرواتب بينقفلوا على جهازك، فما حدا بيشوف ربحك غيرك، ولا رشيد ولا الذكاء الصناعي، إلا إذا فتحت الإذن.</p><button class="btn a w" data-a="pvStart">🔒 اقفل أرقام الربح</button></div>`;
+const on = pvOpenNow();
+return sec + `<div class="card" id="pvS"><div class="sw"><span><b>إذن لرشيد والذكاء الصناعي</b><br><small style="color:var(--mut)">${on ? 'مفتوح لحد ' + pvWhen(i.open_until) + '، وبيتسكّر لحاله' : 'مطفي. ما حدا بيشوف أرباحك وشراء الغاز والرواتب'}</small></span><button class="btn s ${on ? 'r' : 'g'}" data-a="${on ? 'pvShut' : 'pvOpen'}">${on ? 'سكّره' : 'افتحه ليوم'}</button></div>
+<div class="btns" style="margin-top:10px"><button class="btn l s" data-a="pvPwd">غيّر كلمة السر</button><button class="btn l s" data-a="pvNew">رمز استرجاع جديد</button></div>
+<details style="margin-top:8px"><summary style="cursor:pointer;color:var(--p);font-weight:700;padding:6px 0">مين فات وإيمت</summary>${(i.log || []).map(l => `<div class="kv"><span>${pvWhen(l.at)}</span><b>${esc([l.who, PV_LOG[l.kind] || l.kind].filter(Boolean).join(' · '))}</b></div>`).join('') || '<p>لسا ما في شي</p>'}</details>
+<button class="btn l s" data-a="pvOff" style="margin-top:8px">فك القفل نهائياً</button></div>`; }
+A.pvStart = async () => { if (!await ask('نقفل أسعار شراء الغاز والرواتب؟<br><span style="font-size:15px;font-weight:400">بتحط كلمة سر خاصة فيك، وبتاخد رمز استرجاع. الفواتير والأرصدة والبوت ما بيتغيّر فيهم شي.</span>', 'كمّل')) return; PV.want = true; if (PV.info.own_password) vCode('enable'); else vNewPw(); };
+A.pvOpen = async b => { if (!await ask('بتفتح الإذن ليوم؟<br><span style="font-size:15px;font-weight:400">رشيد والذكاء الصناعي بيقدروا يشوفوا الأرباح وشراء الغاز والرواتب، وبيتسكّر لحاله بعد 24 ساعة. فيك تسكّره قبل.</span>', 'افتحه')) return;
+await busy(b, async () => { if (!PV.key) throw new Error('افتح أرقامك أول'); const s = pvShare(await pvVault()); await rpc('privacy_share', {p_plant: S.plant, p_share: s, p_open: true}); PV.shared = JSON.stringify(s); toast('انفتح الإذن ليوم ✓'); refreshBody(); }); };
+A.pvShut = b => busy(b, async () => { await rpc('privacy_close', {p_plant: S.plant}); PV.shared = null; toast('تسكّر الإذن ✓'); refreshBody(); });
+A.pvNew = async () => { if (!PV.key) return toast('افتح أرقامك أول', 1); if (!await ask('نطلّع رمز استرجاع جديد؟ القديم ما عاد يفتح.', 'طلّع رمز')) return; vCode('new'); };
+A.pvPwd = () => { if (!PV.key) return toast('افتح أرقامك أول', 1); sheet(head('غيّر كلمة السر') + `${pvRed(PV_RED)}${pvPw('pw0', 'كلمة السر الحالية', 'current-password')}${pvPw('pw1', 'الجديدة (10 خانات أو أكتر، حروف وأرقام)', 'new-password')}${pvPw('pw2', 'الجديدة مرة تانية', 'new-password')}${pvEye('pw0,pw1,pw2')}<button class="btn a w" data-a="pvPwdGo">غيّرها</button>`); };
+A.pvPwdGo = b => { const p = $('#pw1').value, bad = pvBad(p, $('#pw2').value); if (bad) return toast(bad, 1); return busy(b, async () => { const m = await pvMaster(S.user.email, $('#pw0').value); if (!await pvUnwrap(PV.info.wrap, m, 'pw')) throw new Error('كلمة السر الحالية غلط'); await q(sb.auth.signInWithPassword({email: S.user.email, password: await pvAuth(m)})); await pvChange(p); PV.master = null; closeSheet(true); toast('تغيّرت كلمة السر ✓ رمز الاسترجاع نفسه ما تغيّر'); refreshBody(); }); };
+A.pvOff = async b => { if (!PV.key) return toast('افتح أرقامك أول', 1); if (!await ask('نفك القفل نهائياً؟<br><span style="font-size:15px;font-weight:400">أسعار شراء الغاز والرواتب بيرجعوا مكشوفين بالقاعدة، ورشيد والذكاء الصناعي بيصيروا يشوفوهم.</span>', 'فك القفل', 1)) return;
+await busy(b, async () => { const R = await rpc('privacy_rows', {p_plant: S.plant}); await rpc('privacy_disable', {p_plant: S.plant, p_fp: R.fp, p_rows: await pvUnlockAll(R)}); await pvForget(); toast('انفك القفل'); choosePlant(S.plant); }); };
+function pvWrapViews(){ for (const k of Object.keys(VIEW.mgr)) { const f = VIEW.mgr[k]; VIEW.mgr[k] = async () => {
+const was = PV.on; await pvLoad(); const now = !!PV.info && PV.info.state !== 'off'; if (now !== was || (PV.info && PV.info.must_change) || (now && PV.owner && PV.key && PV.kid !== ((PV.info.code_wrap || {}).v || '').slice(2))) { choosePlant(S.plant); return '<div class="spin"></div>'; }
+if (!now) return f(); if (!PV.owner) return pvOpenNow() ? `<div class="banner">المدير فتح الإذن لحد ${pvWhen(PV.info.open_until)}. للقراءة بس، وبينكتب عنده إنك فتت.</div>` + await f() : pvLocked() + (k === 'set' ? await pvPlants() : '');
+if (!PV.key && k !== 'set') return `<div class="card" style="text-align:center"><div style="font-size:34px">🔒</div><b>أرقامك مقفولة على هالجهاز</b><button class="btn a w" data-a="pvUnlock" style="margin-top:10px">افتحها</button></div>`;
+return (pvOpenNow() && k !== 'set' ? `<div class="banner r">الإذن مفتوح لرشيد والذكاء الصناعي لحد ${pvWhen(PV.info.open_until)} <button class="btn s r" data-a="pvShut">سكّره</button></div>` : '') + await f(); }; } }
+pvWrapViews();
 
 // ---------- clicks ----------
 A.close = () => closeSheet();
@@ -1556,7 +1751,7 @@ A.plants = () => sheet(head('اختار المعمل') + S.mems.map(m => `<butto
 A.plantGo = b => { closeSheet(true); choosePlant(b.dataset.id); };
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.disabled) return; const f = A[b.dataset.a]; if (f) { e.preventDefault(); f(b); } });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#ov')) closeSheet(); });
-sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT' && S.user) { S.user = null; vLogin(); } });
+sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT' && S.user) { pvForget(); S.user = null; vLogin(); } });
 boot();
 
 if('serviceWorker' in navigator && location.protocol==='https:'){navigator.serviceWorker.register('sw.js').catch(()=>{}); navigator.serviceWorker.addEventListener('message', e => { if (e.data === 'refresh' && S.plant) render(); });}

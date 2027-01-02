@@ -1748,29 +1748,29 @@ const pvStock = (k, c) => { if (k && k.period && c) Object.assign(k.period, c); 
 async function pvLog(l){ const C = PV_COL[l.table_name]; if (!C) return l; const put = async j => { if (!j || !j.enc) return j; const x = PV.owner && PV.key ? await pvOpenV(C[0], j.enc) : null, o = {...j}; delete o.enc; C[1].forEach((c, i) => { if (x) o[c] = x[i]; else delete o[c]; }); return o; };
 let b = await put(l.before), a = await put(l.after); if (l.enc && PV.owner && PV.key) { const x = await pvOpenV('l', l.enc); if (x) { b = b && {...b, ...x.b}; a = a && {...a, ...x.a}; } } return {...l, before: b, after: a}; }
 const pvMissing = e => e && (e.code === 'PGRST202' || /could not find the function/i.test(e.message || ''));
-async function pvSignIn(u, pw){ const email = toEmail(u), temp = PV.temp === email; PV.master = null; PV.given = null; let own = false;
+async function pvSignIn(u, pw){ const email = toEmail(u); PV.master = null; PV.given = null; let own = false;
 try { own = await rpc('login_own', {p_email: email}); } catch (e) { if (!pvMissing(e)) throw e; }
-if (own && !temp) { if (!pvOK()) throw new Error('هالمتصفح قديم. حدّثه أو افتح البرنامج من كروم.');
+if (own) { if (!pvOK()) throw new Error('هالمتصفح قديم. حدّثه أو افتح البرنامج من كروم.');
 const m = await pvMaster(email, pw), {error} = await sb.auth.signInWithPassword({email, password: await pvAuth(m)}); if (error) throw error; PV.master = m; return; }
-await q(sb.auth.signInWithPassword({email, password: pw})); PV.given = pw; PV.temp = null; }
+await q(sb.auth.signInWithPassword({email, password: pw})); PV.given = pw; }
 A.pvForgot = () => { const u = $('#lu') ? $('#lu').value : S.user ? S.user.email : ''; vForgot(u); };
-A.pvBackIn = () => { PV.temp = null; if (S.user) choosePlant(S.plant); else vLogin(); };
-A.pvTemp = () => { const u = $('#pvu').value; if (!u.trim()) return toast('اكتب اسم المستخدم أول', 1); S.user = null; vLogin(); PV.temp = toEmail(u); $('#lu').value = u; $('#lp').focus(); toast('اكتب كلمة السر المؤقتة'); };
+A.pvBackIn = () => {
+if (S.user) choosePlant(S.plant); else vLogin(); };
 function vForgot(u){ if (!pvOK()) return toast('هالمتصفح قديم. حدّثه أو افتح البرنامج من كروم.', 1);
 pvPage(`<h1>نسيت كلمة السر؟</h1><p>هالصفحة لمدير المعمل. اكتب رمز الاسترجاع يلي خبّيته، وحط كلمة سر جديدة، وبتفوت دغري.</p>
 <form id="pvf"><label class="f"><span>اسم المستخدم</span><input class="i" id="pvu" autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" value="${esc(u || '')}" required></label>
 <label class="f"><span>رمز الاسترجاع</span><input class="i" id="pvk" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label>
 ${pvPw('pv1', 'كلمة السر الجديدة (10 خانات أو أكتر، حروف وأرقام)', 'new-password')}${pvPw('pv2', 'اكتبها مرة تانية', 'new-password')}${pvEye('pv1,pv2')}<button class="btn w" id="pvb">احفظها وفوّتني</button></form>
 <button type="button" class="btn l w" data-a="pvBackIn" style="margin-top:8px">رجوع</button>
-<p style="color:var(--mut);margin-top:14px">ما معك الرمز؟ احكي مع رشيد ليعطيك كلمة سر مؤقتة. إذا إنت مو المدير، احكي مع مدير المعمل.</p>
-<button type="button" class="btn l w" data-a="pvTemp">معي كلمة سر مؤقتة</button>`);
+<p style="color:var(--mut);margin-top:14px">إذا إنت مو المدير، احكي مع مدير المعمل.</p>
+`);
 $('#pvf').onsubmit = e => { e.preventDefault(); const typed = $('#pvu').value.trim(), email = toEmail(typed), p = $('#pv1').value, k = pvCodeKey($('#pvk').value), bad = pvBad(p, $('#pv2').value, email);
 if (k.length !== 24) return toast('الرمز 24 خانة. تأكد إنك كتبته كله', 1); if (bad) return toast(bad, 1);
 busy($('#pvb'), async () => { const proof = pvHex(await pvProof(k)), yes = r => { if (r && r.ok) return r; throw new Error(r && r.wait ? 'جرّبت كتير. استنى ربع ساعة وجرّب من جديد' : 'الاسم أو الرمز غلط. تأكد من التنين'); };
 const c = yes(await again(() => rpc('code_check', {p_email: email, p_proof: proof}))), dek = await pvUnwrap(c.code_wrap, k, 'code', c.plant); if (!dek) throw new Error('الاسم أو الرمز غلط. تأكد من التنين');
 const m = await pvMaster(email, p), w = await pvWrap(dek, m, 'pw', c.plant), back = await pvUnwrap(w, m, 'pw', c.plant); if (!back || pvB(back) !== pvB(dek)) throw new Error('ما زبط القفل، جرّب كمان مرة');
 const pass = await pvAuth(m); yes(await again(() => rpc('code_reset', {p_email: email, p_proof: proof, p_password: pass, p_wrap: w})));
-S.user = null; await pvForget(); await q(sb.auth.signInWithPassword({email, password: pass})); PV.master = m; PV.temp = null; localStorage.lastUser = typed; localStorage.plant = c.plant;
+S.user = null; await pvForget(); await q(sb.auth.signInWithPassword({email, password: pass})); PV.master = m; localStorage.lastUser = typed; localStorage.plant = c.plant;
 toast('صارت عندك كلمة سر جديدة ✓ ورمزك ما تغيّر'); await boot(); }); }; }
 async function pvKicked(){ S.user = null; await pvForget(); sb.auth.signOut({scope: 'local'}).catch(() => {}); vLogin('كلمة السر تغيّرت من جهاز تاني. ادخل بالجديدة.'); }
 async function pvLoad(){ if (S.role !== 'manager' && S.role !== 'ai_agent') return PV.info = null; PV.at = Date.now(); try { return PV.info = await rpc('privacy_info', {p_plant: S.plant}); } catch (e) { if (pvMissing(e)) return PV.info = null; if (/SESSION_RESET/.test(e.message || '')) { await pvKicked(); throw new Error('كلمة السر تغيّرت من جهاز تاني. ادخل بالجديدة.'); } throw e; } }

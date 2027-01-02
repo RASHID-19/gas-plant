@@ -340,7 +340,7 @@ function choosePlant(id){
   S.plant = id; localStorage.plant = id; const m = mem(); S.role = m.role; S.c = {};
   const apps = appsFor(S.role); if (!apps.length) return vLogin('هالحساب ما إلو برنامج هون.');
   S.app = apps.includes(localStorage.app) ? localStorage.app : (apps.includes('acc') ? 'acc' : apps[0]);
-  return pvBoot().then(ok => { if (ok) render(); }, e => vLogin(errMsg(e)));
+  return pvBoot().then(ok => { if (ok) { render(); bkSync(); } }, e => vLogin(errMsg(e)));
 }
 
 // البرنامج بيضل مفتوح لبعد نص الليل: إذا كان واقف على «اليوم» بينتقل لليوم الجديد (28/12)
@@ -1639,6 +1639,7 @@ VIEW.mgr.set = async () => {
     <p style="color:var(--mut);font-size:13px;margin:2px 4px 10px">البرنامج بيقسم الصافي على كيلو الجرة وبيقارنه مع عدد الجرات المليانة اللي انكتب. إذا الفرق أكتر من هالرقم بيطلع ⚠️ على الحمل.</p>
     <button class="btn a w" style="margin-top:10px" data-a="setSave">حفظ</button></div>
     ${pvCard()}
+    ${await bkCard()}
     <div class="sec"><span>الحسابات</span></div><div class="card">${mems.map(m => `<div class="kv"><span>${esc(m.display_name || '')}</span><b>${devs.has(m.user_id) ? 'مطوّر السيستم' : (RN[m.role] || m.role)}${m.active ? '' : ' (موقوف)'}</b></div>`).join('')}
     <small style="color:var(--mut)">لإضافة حساب أو تغيير كلمة سر، احكي مع رشيد.</small></div>
     <div class="sec"><span>سجل التعديلات (آخر 30)</span></div>` +
@@ -1809,7 +1810,7 @@ async function pvChange(p){ const m = await pvMaster(S.user.email, p), next = PV
 await rpc('password_begin', {p_plant: S.plant, p_wrap: next}); const {error} = await sb.auth.updateUser({password: await pvAuth(m)});
 if (error) throw /different from the old|same_password/i.test(error.message + (error.code || '')) ? new Error('هي نفس كلمة السر القديمة. اختار وحدة جديدة') : /reauth|recent/i.test(error.message) ? new Error('اطلع من الحساب وادخل من جديد، وبعدها غيّر كلمة السر') : error;
 await again(() => rpc('password_done').catch(async e => { if (isNet(e)) throw e; const i = await pvLoad(); if (!i || !i.own_password) throw e; })); PV.master = m; PV.given = null; }
-const pvGo = async () => { if (await pvBoot()) render(); };
+const pvGo = async () => { if (await pvBoot()) { render(); bkSync(); } };
 function vAskPw(why, next){ pvPage(`<h1>اكتب كلمة سرك</h1><p>${why}</p><form id="pvf">${pvPw('pv0', 'كلمة السر', 'current-password')}${pvEye('pv0')}<button class="btn w" id="pvb">كمّل</button>${pvBack()}</form>`);
 $('#pvf').onsubmit = e => { e.preventDefault(); busy($('#pvb'), async () => { const m = await pvMaster(S.user.email, $('#pv0').value); await q(sb.auth.signInWithPassword({email: S.user.email, password: await pvAuth(m)})); PV.master = m; await next(); }); }; }
 function vCode(mode){ if (!PV.master && mode !== 'new') return vAskPw('حتى نكمّل تجهيز القفل.', () => vCode(mode));
@@ -1878,9 +1879,51 @@ const R = await rpc('privacy_rows', {p_plant: S.plant}); await rpc('privacy_disa
 function pvWrapViews(){ for (const a of ['qabban', 'acc']) for (const k of Object.keys(VIEW[a])) { const f = VIEW[a][k]; VIEW[a][k] = async () => { if (PV.on && PV.owner && Date.now() - (PV.at || 0) > 6e4) await pvLoad(); return f(); }; }
 for (const k of Object.keys(VIEW.mgr)) { const f = VIEW.mgr[k]; VIEW.mgr[k] = async () => {
 const was = PV.on; await pvLoad(); const now = !!PV.info && PV.info.state !== 'off'; if (now !== was || (PV.info && PV.info.must_change) || (now && PV.owner && PV.key && PV.kid !== ((PV.info.code_wrap || {}).v || '').slice(2))) { choosePlant(S.plant); return '<div class="spin"></div>'; }
-if (!now) return f(); if (!PV.owner) return pvOpenNow() ? `<div class="banner">المدير فتح الإذن لحد ${pvWhen(PV.info.open_until)}. للقراءة بس، وبينكتب عنده إنك فتت.</div>` + await f() : pvLocked() + (k === 'set' ? await pvPlants() : '');
+if (!now) return f(); if (!PV.owner) return pvOpenNow() ? `<div class="banner">المدير فتح الإذن لحد ${pvWhen(PV.info.open_until)}. للقراءة بس، وبينكتب عنده إنك فتت.</div>` + await f() : pvLocked() + (k === 'set' ? await bkCard() + await pvPlants() : '');
 if (!PV.key && k !== 'set') return `<div class="card" style="text-align:center"><div style="font-size:34px">🔒</div><b>أرقامك مقفولة على هالجهاز</b><button class="btn a w" data-a="pvUnlock" style="margin-top:10px">افتحها</button></div>`;
 return (pvOpenNow() && k !== 'set' ? `<div class="banner r">الإذن مفتوح لرشيد والذكاء الصناعي لحد ${pvWhen(PV.info.open_until)} <button class="btn s r" data-a="pvShut">سكّره</button></div>` : '') + await f(); }; } }
+// =====================================================================
+// أرشيف المعمل (2/1/2027): مفتاح النسخة بينعمل على جهاز المدير. القفل (pub) بيروح للقاعدة، والمفتاح (priv) ما بيطلع من هون إلا مقفول.
+// معمل مقفول (خصوصية المدير): الملف بينفتح بكلمة سر دخوله أو رمز استرجاعه، وبيجهز لحاله. معمل مو مقفول: كلمة سر ورمز خاصين بالنسخة.
+// =====================================================================
+async function bkMake(dek){ const al = {name: 'RSA-OAEP', hash: 'SHA-256'}, kp = await crypto.subtle.generateKey({...al, modulusLength: 3072, publicExponent: new Uint8Array([1, 0, 1])}, true, ['encrypt', 'decrypt']);
+  const pub = new Uint8Array(await crypto.subtle.exportKey('spki', kp.publicKey)), prv = new Uint8Array(await crypto.subtle.exportKey('pkcs8', kp.privateKey)), priv = await pvWrap(prv, dek, 'bkp');
+  // منتأكد إن يلي رح ينحفظ بيفتح عن جد
+  const back = await pvUnwrap(priv, dek, 'bkp'), t = pvRnd(32); if (!back) throw new Error('ما زبط المفتاح، جرّب كمان مرة');
+  const k = await crypto.subtle.importKey('pkcs8', back, al, false, ['decrypt']), o = new Uint8Array(await crypto.subtle.decrypt({name: 'RSA-OAEP'}, k, await crypto.subtle.encrypt({name: 'RSA-OAEP'}, await crypto.subtle.importKey('spki', pub, al, false, ['encrypt']), t)));
+  if (pvB(o) !== pvB(t)) throw new Error('ما زبط المفتاح، جرّب كمان مرة'); return {pub: pvB(pub), kid: pvHex(await crypto.subtle.digest('SHA-256', pub)).slice(0, 16), dk: '1:' + await pvKid(dek), priv}; }
+// معمل مقفول: بيجهّز المفتاح لحاله، وبيجدّده إذا المدير بلّش بمفتاح أرقام جديد
+let BKBUSY = false;
+async function bkSync(){ if (BKBUSY || !PV.on || !PV.owner || !PV.key || !pvOK() || (PV.info || {}).state !== 'on') return; BKBUSY = true;
+  try { const i = await rpc('backup_info', {p_plant: S.plant}); if (!i.owner || (i.mode === 'vault' && i.key_ok && i.dk === '1:' + PV.kid)) return;
+    await rpc('backup_seal', {p_plant: S.plant, p_seal: {mode: 'vault', ...await bkMake(PV.key)}}); } catch (_) { /* بترجع مع أول فتحة جاية */ } finally { BKBUSY = false; } }
+const bkMB = b => b > 1e6 ? (b / 1e6).toFixed(1) + ' ميغا' : Math.max(1, Math.round(b / 1e3)) + ' كيلوبايت';
+async function bkCard(){ let i; if (!(S.role === 'manager' || S.admin)) return ''; try { i = await rpc('backup_info', {p_plant: S.plant}); } catch (_) { return ''; }
+  const last = k => (i.runs || []).find(r => r.kind === k), L = last('file'), D = last('pdf'), ok = i.group_state === 'ok', run = (t, r) => `<div class="kv"><span>${t}</span><b>${!r ? 'لسا ما انبعت' : r.state === 'sent' ? `${dmy(r.night)} ✓${r.bytes ? ` <small>(${bkMB(r.bytes)})</small>` : ''}` : r.state === 'busy' ? 'عم ينبعت' : `<span style="color:var(--r)">${dmy(r.night)} ما انبعت، عم جرّب</span>`}</b></div>`;
+  const key = i.mode && i.key_ok ? `<div class="kv"><span>قفل الملف</span><b>${i.mode === 'vault' ? 'بكلمة سر المدير ✓' : 'بكلمة سر النسخة ✓'}</b></div>` : i.owner ? (PV.on ? '<div class="kv"><span>قفل الملف</span><b>بيجهز لحاله لما تفتح أرقامك</b></div>'
+      : `${i.mode ? '<div class="card alert">النسخة وقفت لأن مفتاحها تغيّر. اعملها كلمة سر جديدة.</div>' : ''}<button class="btn a w" data-a="bkKey" style="margin:6px 0">🔑 حط كلمة سر للنسخة</button>`) : `<div class="kv"><span>قفل الملف</span><b>${i.mode ? 'واقف، بده المدير' : 'المدير لسا ما حط كلمة سر'}</b></div>`;
+  const grp = ok ? `<div class="kv"><span>المجموعة</span><b>«${esc(i.group)}» ✓${i.members ? ` <small>(${i.members} فيها)</small>` : ''}</b></div>`
+    : ['want', 'busy'].includes(i.group_state) ? `<div class="kv"><span>المجموعة</span><b>البوت عم يعملها، بدها كم دقيقة</b></div>${i.group_error ? `<small style="color:var(--mut)">${esc(i.group_error)}</small>` : ''}<button class="btn l s" data-a="refresh">🔄 شوف إذا خلصت</button>`
+    : i.group_state === 'invite' ? `<div class="card alert">واتساب ما سمح للبوت يضيف ${i.phone ? `<span dir="ltr">${esc(i.phone)}</span>` : 'الرقم'}. لازم يدخل عليها من الرابط.</div><div class="btns">${/^https:\/\/chat\.whatsapp\.com\/[\w-]+$/.test(i.invite || '') ? `<a class="btn s g" href="${i.invite}" target="_blank" rel="noopener">ادخل على المجموعة</a>` : ''}<button class="btn l s" data-a="bkGroup">دخلت، تأكد</button></div>`
+    : `${i.group_error ? `<div class="card alert">${esc(i.group_error)}</div>` : ''}<label class="f"><span>رقم واتساب صاحب المعمل، مع رمز البلد</span><input class="i" id="bkPh" dir="ltr" inputmode="tel" placeholder="9639…" value="${esc(i.phone || '')}"></label><button class="btn w" data-a="bkGroup">اعمل المجموعة</button>`;
+  return `<div class="sec"><span>أرشيف المعمل</span></div><div class="card" id="bkC"><p style="margin:0 0 8px;color:var(--mut)">كل ليلة الساعة ${esc(i.send_at)} بينزل على مجموعة واتساب لصاحب المعمل ملف مقفول فيه كل البيانات، ومعه ورقة الجرد PDF.</p>${key}${grp}${ok ? run('آخر نسخة', L) + run('آخر ورقة جرد', D) : ''}
+    ${i.mode === 'own' && i.key_ok && i.owner ? '<button class="btn l s" data-a="bkKey" style="margin-top:8px">غيّر كلمة سر النسخة</button>' : ''} <a class="btn l s" href="restore.html" target="_blank" rel="noopener" style="margin-top:8px">🔍 افتح ملف نسخة</a></div>`; }
+A.bkGroup = b => busy(b, async () => { const el = $('#bkPh'), i = await rpc('backup_set', {p_plant: S.plant, p_phone: el ? el.value : null, p_make: true}); toast(i.group_state === 'ok' ? 'المجموعة جاهزة ✓' : 'تمام، البوت عم يشتغل عليها'); refreshBody(); });
+// معمل مو مقفول: كلمة سر ورمز للنسخة بس. ولا وحدة منهن بتطلع من الجهاز
+const BK_RED = 'احفظ كلمة السر والرمز بمكان آمن. إذا ضاعوا التنين سوا، ملفات النسخ القديمة ما حدا بيقدر يفتحها، ولا نحن.';
+const bkBack = '<button type="button" class="btn l w" data-a="bkCancel" style="margin-top:8px">رجوع</button>';
+A.bkCancel = () => choosePlant(S.plant);
+A.bkKey = async () => { if (!pvOK()) return toast('هالمتصفح قديم، افتح البرنامج من كروم', 1);
+  const i = await rpc('backup_info', {p_plant: S.plant}); if (i.mode === 'own' && i.key_ok && !await ask('كلمة سر جديدة للنسخة؟<br><span style="font-size:15px;font-weight:400">الملفات الجاية بتنفتح بالجديدة. القديمة بتضل تنفتح بكلمة السر القديمة أو رمزها، فلا ترميهم.</span>', 'كمّل')) return;
+  pvPage(`<h1>كلمة سر النسخة</h1><p>فيها بينفتح ملف النسخة. حط وحدة ما بيعرفها غيرك، مو نفس كلمة سر الدخول.</p>${pvRed(BK_RED)}<form id="pvf">${pvPw('pv1', 'كلمة السر (10 خانات أو أكتر، حروف وأرقام)', 'new-password')}${pvPw('pv2', 'اكتبها مرة تانية', 'new-password')}${pvEye('pv1,pv2')}<button class="btn w" id="pvb">كمّل</button>${bkBack}</form>`);
+  $('#pvf').onsubmit = e => { e.preventDefault(); const p = $('#pv1').value, bad = pvBad(p, $('#pv2').value); if (bad) return toast(bad, 1); busy($('#pvb'), async () => bkCode(await pvMaster(S.user.email, p))); }; };
+function bkCode(master){ const code = pvCode();
+  pvPage(`<h1>رمز النسخة</h1><p>إذا نسيت كلمة السر، هالرمز بيفتح الملف. طلع عشوائي على جهازك. <b>بيبيّن هالمرة بس.</b></p><div class="card" style="text-align:center"><button type="button" id="pvc" class="n" style="all:unset;cursor:pointer;display:block;direction:ltr;font:700 22px/1.8 ui-monospace,Consolas,monospace;user-select:all" aria-label="انسخ الرمز">${code.slice(0, 14)}<br>${code.slice(15)}</button><button type="button" class="btn a" id="pvcp" style="margin-top:8px">📋 انسخ</button></div>${pvRed(BK_RED)}
+    <form id="pvf"><label class="f"><span>اكتب آخر 4 خانات من الرمز، حتى نتأكد إنك حفظته</span><input class="i" id="pv4" dir="ltr" autocomplete="off" autocapitalize="characters" spellcheck="false" required></label><button class="btn w" id="pvb">حفظته، خلص</button>${bkBack}</form>`);
+  const copy = async () => { let ok = false; try { await navigator.clipboard.writeText(code); ok = true; } catch (_) {} toast(ok ? 'انتسخ الرمز ✓' : 'ما انتسخ، اكتبه على ورقة', !ok); }; $('#pvc').onclick = copy; $('#pvcp').onclick = copy;
+  $('#pvf').onsubmit = e => { e.preventDefault(); if (pvT(pvCodeKey($('#pv4').value)) !== code.slice(-4)) return toast('مو متل آخر 4 خانات بالرمز', 1);
+    busy($('#pvb'), async () => { const dek = pvRnd(32), k = await bkMake(dek), w = await pvWrap(dek, master, 'pw'), cw = await pvWrap(dek, pvCodeKey(code), 'code'); if (!await pvUnwrap(w, master, 'pw') || !await pvUnwrap(cw, pvCodeKey(code), 'code')) throw new Error('ما زبط المفتاح، جرّب كمان مرة');
+      await rpc('backup_seal', {p_plant: S.plant, p_seal: {mode: 'own', ...k, code: cw, pw: [{u: S.user.email, w}]}}); toast('النسخة صار إلها قفل ✓'); choosePlant(S.plant); }); }; }
 pvWrapViews();
 
 // ---------- clicks ----------

@@ -218,10 +218,11 @@ document.addEventListener('input', e => {
   let s = normDigits(v).replace(/[^\d.]/g, '');
   let [a, b] = s.split('.');
   // a comma typed as thousands ("1,520"): 3 digits after it means it wasn't a decimal point
-  if (el._cd && b && b.length >= 3) { a = a + b; b = undefined; s = a; el._cd = false; }
+  // (not where data-fd allows 3 digits, like سعر الكيلو: there it is always a decimal point)
+  if (el._cd && !el.dataset.fd && b && b.length >= 3) { a = a + b; b = undefined; s = a; el._cd = false; }
   a = (a || '').replace(/^0+(?=\d)/, '');
   let out = a ? Number(a).toLocaleString('en-US') : '';
-  if (dec && b !== undefined && s.includes('.')) out = (out || '0') + '.' + (b || '').slice(0, 2);
+  if (dec && b !== undefined && s.includes('.')) out = (out || '0') + '.' + (b || '').slice(0, Number(el.dataset.fd) || 2);
   el.value = out;
 });
 const val = id => { const el = document.getElementById(id); return el ? el.value.trim() : ''; };
@@ -1589,7 +1590,8 @@ A.gNew = () => {
     <label class="f"><span>التاريخ</span><input type="date" class="i" id="gd" value="${todayStr()}" max="${todayStr()}"></label><small id="gdN" style="color:var(--mut);display:block;margin:-6px 4px 10px" hidden></small>
     <div class="kpis" style="margin:0"><label class="f"><span>عدد الصهاريج</span><input class="i n" id="gt" inputmode="numeric" data-int="1" value="1"></label>
     <label class="f"><span>الكيلو</span><input class="i n" id="gk" inputmode="decimal" data-dec="1"></label></div>
-    <label class="f"><span>المبلغ الكلي (ل.س)</span><input class="i n" id="ga" inputmode="decimal" data-dec="1"></label>
+    <label class="f"><span>سعر الكيلو (ل.س)</span><input class="i n" id="gpk" inputmode="decimal" data-dec="1" data-fd="3"></label>
+    <div class="kv" style="margin:0 4px 12px"><span>المبلغ الكلي</span><b id="ga">–</b></div>
     <div class="seg" id="gpst"><button data-a="gPaySt" data-v="paid">مدفوع</button><button class="on" data-a="gPaySt" data-v="unpaid">غير مدفوع</button><button data-a="gPaySt" data-v="partial">مدفوع جزئياً</button></div>
     <label class="f" id="gppB" hidden><span>شقد دفعنا هلق؟</span><input class="i n" id="gpp" inputmode="decimal" data-dec="1"></label>
     <label class="f"><span>ملاحظة</span><input class="i" id="gn"></label>
@@ -1599,12 +1601,16 @@ A.gNew = () => {
     if (k.started && d) m = d < k.start_date ? `هالشحنة من قبل ${dmy(k.start_date)}، ما بتنزاد على «الغاز يلي عنا».` : c && d < cd ? `في تصحيح للرقم يوم ${dmy(cd)} بعد هالشحنة. «الغاز يلي عنا» ما بيتغيّر، وفرق التصحيح بينحسب من جديد.` : c && d === cd ? `انعمل تصحيح للرقم بهاليوم الساعة ${hm(c.at)}. إذا الصهريج وصل قبله، صحّح الرقم مرة تانية بعد الحفظ.` : '';
     n.hidden = !m; n.textContent = m; };
   $('#gd').addEventListener('change', old); old();
+  ['gk', 'gpk'].forEach(id => $('#' + id).addEventListener('input', () => setTimeout(() => { const t = gTot(), el = $('#ga'); if (el) el.textContent = t == null ? '–' : fmt(t) + ' ل.س'; })));
 };
+// المبلغ الكلي = الكيلو × سعر الكيلو، لأقرب ليرة. هو يلي بينحفظ، وسعر الكيلو ما بينحفظ لحاله (بيكشف رقم مقفول)
+const gTot = () => { const k = nval('gk'), p = nval('gpk'); return k > 0 && p != null && p >= 0 ? Math.round(Number((k * p).toFixed(4))) : null; };
+const gKgP = g => Number(g.amount_due) > 0 && Number(g.kg) > 0 ? new Intl.NumberFormat('en-US', {maximumFractionDigits: 3}).format(g.amount_due / g.kg) : '';
 A.gPaySt = b => { A.segPick(b); $('#gppB').hidden = b.dataset.v !== 'partial'; };
 A.gSave = async b => {
-  let s = val('gs'); const kg = nval('gk'), amt = nval('ga'), tk = nval('gt'); const st = segVal('gpst'); const pp = nval('gpp');
+  let s = val('gs'); const kg = nval('gk'), amt = gTot(), tk = nval('gt'); const st = segVal('gpst'); const pp = nval('gpp');
   if (s === 'new' && !val('gsn')) return toast('اكتب اسم المصدر', 1);
-  if (!kg || isNaN(kg)) return toast('اكتب الكيلو', 1); if (amt == null || isNaN(amt)) return toast('اكتب المبلغ', 1);
+  if (!kg || isNaN(kg)) return toast('اكتب الكيلو', 1); if (amt == null) return toast('اكتب سعر الكيلو', 1);
   if (st === 'partial' && (!pp || isNaN(pp) || pp >= amt)) return toast('اكتب المبلغ المدفوع (أقل من الكلي)', 1);
   await busy(b, async () => {
     if (s === 'new') { s = await insName('gas_sources', val('gsn')); }
@@ -1618,7 +1624,7 @@ A.gOpen = async b => { const g = S.c.gp[b.dataset.id];
   sheet(head(esc(g.source_name)) + '<div class="spin"></div>');
   const pays = PV.on ? (PV.v || await pvVault()).y.filter(y => y.purchase_id === g.id) : await q(sb.from('gas_purchase_payments').select('*').eq('purchase_id', g.id).order('paid_on'));
   setSheet(head(esc(g.source_name)) + `<div class="card"><div class="kv"><span>التاريخ</span><b>${g.purchase_date}</b></div><div class="kv"><span>صهاريج</span><b>${g.tankers}</b></div>
-    <div class="kv"><span>الكيلو</span><b>${fmt(g.kg)}</b></div><div class="kv"><span>المبلغ</span><b>${g.lost ? '🔒 مقفول بمفتاح قديم. إذا بتعرفه، احذف الشحنة وسجّلها من جديد' : `${fmt(g.amount_due)} ${CURS[g.currency]}`}</b></div>
+    <div class="kv"><span>الكيلو</span><b>${fmt(g.kg)}</b></div>${!g.lost && gKgP(g) ? `<div class="kv"><span>سعر الكيلو</span><b>${gKgP(g)} ${CURS[g.currency]}</b></div>` : ''}<div class="kv"><span>المبلغ الكلي</span><b>${g.lost ? '🔒 مقفول بمفتاح قديم. إذا بتعرفه، احذف الشحنة وسجّلها من جديد' : `${fmt(g.amount_due)} ${CURS[g.currency]}`}</b></div>
     <div class="kv"><span>دفعنا</span><b>${fmt(g.paid)}</b></div><div class="kv"><span>باقي</span><b style="color:var(--r)">${fmt(g.owed)}</b></div>${g.note ? `<div class="kv"><span>ملاحظة</span><b>${esc(g.note)}</b></div>` : ''}</div>
     ${pays.length ? '<div class="sec"><span>الدفعات</span></div>' + pays.map(p => `<div class="kv"><span>${p.paid_on} ${esc(p.note || '')}</span><b>${fmt(p.amount)}</b></div>`).join('') : ''}
     ${Number(g.owed) > 0 && pvCanEdit() ? `<label class="f" style="margin-top:12px"><span>إضافة دفعة</span><input class="i n" id="gpa" inputmode="decimal" data-dec="1"></label>
